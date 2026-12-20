@@ -268,10 +268,12 @@ func TestPlantumlType(t *testing.T) {
 		{"@startgantt\n[Task] lasts 5 days\n@endgantt", "gantt"},
 		{"@startwbs\n* Root\n@endwbs", "wbs"},
 		{"skinparam monochrome true", ""},
+		{"/'\nA -> B\n'/", ""},
+		{"note right of Bob\nparticipant Alice\nend note", ""},
 	}
 	for _, tt := range tests {
-		if got := plantumlType(tt.src); got != tt.want {
-			t.Errorf("plantumlType(%q) = %q, want %q", tt.src, got, tt.want)
+		if got, _ := readPlantUML(tt.src); got != tt.want {
+			t.Errorf("readPlantUML(%q) type = %q, want %q", tt.src, got, tt.want)
 		}
 	}
 }

@@ -164,8 +164,8 @@ func RenderASCII(lang, src string, width int) Result {
 func render(lang, src string, width int, g *glyphs) Result {
 	src = strings.TrimRight(src, "\n")
 	if lang != "mermaid" {
-		typ := plantumlType(src)
-		out, err := renderPlantUML(typ, src, width, g)
+		typ, statements := readPlantUML(src)
+		out, err := renderPlantUML(typ, src, statements, width, g)
 		switch {
 		case typ == "":
 			return fallback(src, width, g, lang, "not supported")

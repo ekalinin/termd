@@ -17,6 +17,10 @@ termd SHALL treat a fenced code block as a diagram when the first word of its in
 - **WHEN** a `plantuml` block has the lines `@startuml`, `Alice -> Bob: hello` and `@enduml`, or a `puml` block has only the line `Alice -> Bob: hello`
 - **THEN** the block is detected as a sequence diagram
 
+#### Scenario: PlantUML keywords in comments and notes
+- **WHEN** a block contains a multiline comment with `class User`, the message `Alice -> Bob: hello` and a note for Bob containing `state changed` and `A -> B`
+- **THEN** the diagram is a sequence with only Alice and Bob, the note retains its text and the comment is ignored
+
 #### Scenario: Other PlantUML types
 - **WHEN** a `plantuml` block has the lines `@startuml`, `class User` and `@enduml`, and another one starts with `@startgantt`
 - **THEN** the first is detected as a `class` diagram and the second as a `gantt` diagram

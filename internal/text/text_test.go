@@ -7,6 +7,20 @@ import (
 	"github.com/ekalinin/termd/internal/style"
 )
 
+func TestControlPicture(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{"\x00\a\r\x1b\x1f", "␀␇␍␛␟"},
+		{"\t\n", "\t\n"},
+		{"\x7f\u0080\u009f", "␡��"},
+		{"a\xffb", "a�b"},
+		{"␛文字", "␛文字"},
+	} {
+		if got := strings.Map(ControlPicture, tt.in); got != tt.want {
+			t.Errorf("ControlPicture on %q = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
 func TestWidth(t *testing.T) {
 	tests := []struct {
 		name string

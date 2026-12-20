@@ -3,11 +3,30 @@ package text
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
 
 	"github.com/ekalinin/termd/internal/style"
 )
+
+// ControlPicture maps C0 controls except tab and LF, and DEL, to their
+// control pictures. C1 controls become U+FFFD. Use it with bytes.Map or
+// strings.Map before layout, including after decoding escapes. Both also
+// replace invalid UTF-8 with U+FFFD.
+func ControlPicture(r rune) rune {
+	switch {
+	case r == '\t' || r == '\n':
+		return r
+	case r < 0x20:
+		return 0x2400 + r
+	case r == 0x7f:
+		return 0x2421
+	case r >= 0x80 && r <= 0x9f:
+		return utf8.RuneError
+	}
+	return r
+}
 
 // Width returns the display width of s in terminal columns, measured by
 // grapheme cluster. s must not contain escape sequences.

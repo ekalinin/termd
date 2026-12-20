@@ -186,5 +186,5 @@ func frontmatterTitle(lines []string) string {
 	if yaml.Unmarshal([]byte(strings.Join(lines[i+1:end], "\n")), &fm) != nil {
 		return ""
 	}
-	return fm.Title
+	return strings.Map(text.ControlPicture, fm.Title)
 }

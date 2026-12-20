@@ -679,5 +679,5 @@ func (r *renderer) plainText(n ast.Node, raw bool) string {
 func unescape(v []byte) []byte {
 	v = util.UnescapePunctuations(v)
 	v = util.ResolveNumericReferences(v)
-	return bytes.Map(controlPicture, util.ResolveEntityNames(v))
+	return bytes.Map(text.ControlPicture, util.ResolveEntityNames(v))
 }

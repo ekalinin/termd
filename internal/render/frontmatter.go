@@ -136,7 +136,7 @@ func frontmatterBlock(fm frontmatter, width int, pal theme.Palette, ascii bool) 
 // cleanValues replaces the control characters that YAML escapes such as
 // "\e" put into the values of n and its descendants.
 func cleanValues(n *yaml.Node) {
-	n.Value = strings.Map(controlPicture, n.Value)
+	n.Value = strings.Map(text.ControlPicture, n.Value)
 	for _, c := range n.Content {
 		cleanValues(c)
 	}

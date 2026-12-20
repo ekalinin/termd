@@ -70,6 +70,10 @@ termd SHALL render flowchart directions (`TD`, `TB`, `BT`, `LR`, `RL`), subgraph
 - **WHEN** a flowchart contains a `subgraph Parse` with two nodes and a decision node with edges labelled `yes` and `no`
 - **THEN** the subgraph is drawn as a labelled frame around its nodes and both edges carry their labels
 
+#### Scenario: Opposite edges between branches
+- **WHEN** a flowchart or state diagram branches from Loading to Done and Error, with a transition labelled `fallback` from Done to Error and one labelled `ignore` from Error to Done
+- **THEN** the diagram shows both arrowheads and lists `Done --> Error: fallback` and `Error --> Done: ignore` below it
+
 ### Requirement: ER diagram constructs
 termd SHALL render ER entities and the relationships between them with their cardinality markers and labels.
 
@@ -480,7 +484,7 @@ termd SHALL draw a state diagram as the following lines, without styles:
 Every diagram SHALL be drawn as the flowchart of its direction with these nodes and edges:
 
 - A node for every state of the diagram, in the order in which the states first appear, with the lines of the description of the state, or its id when it has none. A choice SHALL be a node `◇`, and a fork and a join a node `━━━`. The start of the diagram SHALL be one node `●` before the other nodes, and its end one node `◉` after them.
-- An edge for every transition of which this is the innermost diagram that has both states, as nodes or inside the composite states of its nodes, in the order of the block. The edge SHALL go from the node that is or contains the source of the transition to the node that is or contains its target, with the label of the transition.
+- An edge for every transition of which this is the innermost diagram that has both states, as nodes or inside the composite states of its nodes, in the order of the block. The edge SHALL go from the node that is or contains the source of the transition to the node that is or contains its target. When two states have opposite transitions and each also has another incoming edge, termd SHALL list their labels below the diagram with the source and target of each transition. Other labels SHALL appear on their edges.
 
 In the text of a node, every `-` after a `-` SHALL be shown as `‑` (U+2011) and every `>` after a `-` or a `=` as `›` (U+203A), so that the text is not read as a link of the flowchart. `<br>`, `<br/>` and `<br />` SHALL continue the text of a node on the next line, and SHALL be shown as a space in the label of an edge, the line of a section and a note.
 

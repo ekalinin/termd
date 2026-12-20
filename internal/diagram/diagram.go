@@ -211,24 +211,35 @@ func result(out string, width int) Result {
 	return res
 }
 
-// renderFlowchart fits a flowchart into width: first with compacted spacing,
+// renderFlowchart keeps the labels of opposite arrows readable even when
+// the library routes both arrows through the same cells.
+func renderFlowchart(src string, width int, g *glyphs) (string, error) {
+	src, notes := flowchartLabels(src, width)
+	out, err := fitFlowchart(src, width, g)
+	if err == nil && len(notes) > 0 {
+		out += "\n\n" + strings.Join(notes, "\n")
+	}
+	return out, err
+}
+
+// fitFlowchart fits a flowchart into width: first with compacted spacing,
 // then, for a horizontal flowchart, laid out top-to-bottom. The narrower
 // result wins when neither fits.
-func renderFlowchart(src string, width int, g *glyphs) (string, error) {
+func fitFlowchart(src string, width int, g *glyphs) (string, error) {
 	cfg := g.config()
 	cfg.MaxWidth = width
 	out, err := safeRender(src, cfg)
-	if err != nil || blockWidth(out) <= width {
+	if err == nil && blockWidth(out) <= width {
 		return out, err
 	}
 	vertical, ok := toTopDown(src)
 	if !ok {
-		return out, nil
+		return out, err
 	}
-	if out2, err2 := safeRender(vertical, cfg); err2 == nil && blockWidth(out2) < blockWidth(out) {
+	if out2, err2 := safeRender(vertical, cfg); err2 == nil && (err != nil || blockWidth(out2) < blockWidth(out)) {
 		return out2, nil
 	}
-	return out, nil
+	return out, err
 }
 
 // toTopDown rewrites an LR or RL flowchart header to TD.

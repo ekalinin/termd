@@ -226,25 +226,55 @@ func (c *flowchart) visibility(src, out string, width int, g *glyphs) func(flowL
 	}
 }
 
-// Compare the visible heads in each direction, including unlabelled
-// edges. In ASCII, count a horizontal head next to a box border and
-// exclude the letter v in words such as "recover".
-var asciiDownRE = regexp.MustCompile(`\bv\b`)
+// In ASCII the same characters also appear in ordinary words or
+// labels. Count heads pointing at the adjacent box border.
+func asciiVerticalHeads(out string) (up, down int) {
+	lines := strings.Split(out, "\n")
+	border := func(y, x int) bool {
+		return y >= 0 && y < len(lines) && x < len(lines[y]) && (lines[y][x] == '-' || lines[y][x] == '+')
+	}
+	for y, line := range lines {
+		for x, r := range line {
+			if r == '^' && border(y-1, x) {
+				up++
+			}
+			if r == 'v' && border(y+1, x) {
+				down++
+			}
+		}
+	}
+	return up, down
+}
 
-func keepsArrowheads(before, after string, ascii bool) bool {
+// Compare the visible heads in each direction, including unlabelled edges.
+func (c *flowchart) keepsArrowheads(before, after string, width int, g *glyphs) bool {
+	total := 0
 	heads := []string{"◄", "►", "▲", "▼", "◤", "◥", "◢", "◣"}
-	if ascii {
-		heads = []string{"|<", ">|", "^"}
-		if len(asciiDownRE.FindAllStringIndex(after, -1)) < len(asciiDownRE.FindAllStringIndex(before, -1)) {
+	if g.ascii {
+		heads = []string{"|<", ">|"}
+		up, down := asciiVerticalHeads(before)
+		newUp, newDown := asciiVerticalHeads(after)
+		if newUp < up || newDown < down {
 			return false
 		}
+		total = newUp + newDown
 	}
 	for _, head := range heads {
-		if strings.Count(after, head) < strings.Count(before, head) {
+		n := strings.Count(after, head)
+		if n < strings.Count(before, head) {
 			return false
 		}
+		total += n
 	}
-	return true
+	// Both drawings may already be compact. If a head is missing
+	// even in the original, try normal spacing once before accepting it.
+	expected := 0
+	if width > 0 {
+		for _, sources := range c.incoming {
+			expected += len(sources)
+		}
+	}
+	return total >= expected
 }
 
 // restoreLabels only considers opposite transitions between branches
@@ -279,7 +309,7 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 		notes := c.moveLabels(move, width, layoutWidth == 0, g)
 		src = strings.Join(c.lines, "\n")
 		next, err := fitFlowchart(src, layoutWidth, g)
-		if err != nil || !keepsArrowheads(out, next, g.ascii) {
+		if err != nil || !c.keepsArrowheads(out, next, layoutWidth, g) {
 			if layoutWidth > 0 {
 				layoutWidth = 0
 				continue

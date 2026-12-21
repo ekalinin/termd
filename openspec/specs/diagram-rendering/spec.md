@@ -86,6 +86,10 @@ termd SHALL render flowchart directions (`TD`, `TB`, `BT`, `LR`, `RL`), subgraph
 - **WHEN** states `Ready` and `Failed` share a description and their opposite transitions need notes
 - **THEN** the boxes, transition notes and state notes distinguish the states by their original IDs and the boxes retain the description's line breaks
 
+#### Scenario: Link notes across state boundaries
+- **WHEN** two transitions from a parent region have notes and target nested states with the same description
+- **THEN** their notes use the distinct names shown inside the nested region
+
 #### Scenario: Grouped targets
 - **WHEN** a link labelled `retry` connects A to both B and C and the label on the path to B overlaps that of the return link
 - **THEN** the notes identify the transitions between A and B and the arrow from A to C keeps its `retry` label
@@ -122,6 +126,10 @@ termd SHALL try to fit a flowchart, and every diagram of a state diagram, within
 #### Scenario: Preserving labels during a redraw
 - **WHEN** adding IDs to boxes would overwrite a readable label on a different edge
 - **THEN** termd keeps the other label readable, allowing IDs on separate lines and a wider drawing if needed
+
+#### Scenario: Neighbouring arrowheads and chains
+- **WHEN** a redraw would hide one direction of an unlabelled pair or overlap labels in a chain
+- **THEN** termd retries at normal spacing to keep the arrowheads and the chain labels visible
 
 #### Scenario: Horizontal flowchart re-laid out
 - **WHEN** a `flowchart LR` does not fit the output width even with compact spacing

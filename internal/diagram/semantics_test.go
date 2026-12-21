@@ -465,12 +465,17 @@ A -->|retry| B
 B -->|abort| A
 B --> C
 C --> B`
-	for _, tt := range []struct{ got, want string }{
-		{drawn(t, "mermaid", src, 40), "├◄───►┤ C"},
-		{drawnASCII(t, "mermaid", src, 40), "|<--->| C"},
-	} {
-		if !strings.Contains(tt.got, tt.want) || !strings.HasSuffix(tt.got, "Task (A) --> Task (B): retry\nTask (B) --> Task (A): abort") {
-			t.Errorf("want both directions to and from C and notes for A/B, got\n%s", tt.got)
+	// At 40 columns only the redraw is compact. At 25 both drawings
+	// are compact, so the reference alone cannot reveal the missing head.
+	for _, width := range []int{40, 25} {
+		for _, tt := range []struct{ got, want string }{
+			{drawn(t, "mermaid", src, width), "├◄───►┤ C"},
+			{drawnASCII(t, "mermaid", src, width), "|<--->| C"},
+		} {
+			chart, notes, _ := strings.Cut(tt.got, "\n\n")
+			if !strings.Contains(chart, tt.want) || strings.Join(strings.Fields(notes), " ") != "Task (A) --> Task (B): retry Task (B) --> Task (A): abort" {
+				t.Errorf("width %d: want both directions to and from C and notes for A/B, got\n%s", width, tt.got)
+			}
 		}
 	}
 }
@@ -566,5 +571,13 @@ note on link: second
 			!strings.HasSuffix(got, "Task (A) --> Task (B): retry\nTask (B) --> Task (A): abort") {
 			t.Errorf("outer notes must use the same names as the nested diagram, got\n%s", got)
 		}
+	}
+}
+
+func TestASCIIArrowGlyphInLabel(t *testing.T) {
+	const src = "flowchart TD\nX --> A & B\nA -->|abort| B\nB -->|^| A"
+	got := drawnASCII(t, "mermaid", src, 80)
+	if !strings.HasSuffix(got, "A --> B: abort\nB --> A: ^") || strings.Contains(got, "ab^rt") {
+		t.Errorf("label mistaken for an arrowhead in\n%s", got)
 	}
 }

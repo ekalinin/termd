@@ -1,6 +1,7 @@
 package diagram
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -72,12 +73,14 @@ type Result struct {
 // failures.
 var renderDiagram = mrender.RenderDiagramWithStatus
 
+var errRendererPanic = errors.New("renderer failed")
+
 // safeRender calls the library and turns a panic into an error, so one
 // broken diagram never aborts the document.
 func safeRender(src string, cfg *mdiagram.Config) (out string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("renderer failed: %v", r)
+			err = fmt.Errorf("%w: %v", errRendererPanic, r)
 		}
 	}()
 	out, _, err = renderDiagram(src, cfg)
@@ -214,12 +217,19 @@ func result(out string, width int) Result {
 // renderFlowchart keeps the labels of opposite arrows readable even when
 // the library routes both arrows through the same cells.
 func renderFlowchart(src string, width int, g *glyphs) (string, error) {
-	src, notes := flowchartLabels(src, width)
 	out, err := fitFlowchart(src, width, g)
-	if err == nil && len(notes) > 0 {
-		out += "\n\n" + strings.Join(notes, "\n")
+	if err != nil {
+		return out, err
 	}
-	return out, err
+	updated, notes := flowchartLabels(src, out, width, g)
+	if len(notes) == 0 {
+		return out, nil
+	}
+	out, err = fitFlowchart(updated, width, g)
+	if err != nil {
+		return "", err
+	}
+	return out + "\n\n" + strings.Join(notes, "\n"), nil
 }
 
 // fitFlowchart fits a flowchart into width: first with compacted spacing,
@@ -229,17 +239,32 @@ func fitFlowchart(src string, width int, g *glyphs) (string, error) {
 	cfg := g.config()
 	cfg.MaxWidth = width
 	out, err := safeRender(src, cfg)
-	if err == nil && blockWidth(out) <= width {
+	if err != nil && !errors.Is(err, errRendererPanic) {
 		return out, err
+	}
+	if err == nil && blockWidth(out) <= width {
+		return out, nil
 	}
 	vertical, ok := toTopDown(src)
 	if !ok {
 		return out, err
 	}
-	if out2, err2 := safeRender(vertical, cfg); err2 == nil && (err != nil || blockWidth(out2) < blockWidth(out)) {
+	if err != nil {
+		// A compact layout can panic on a cycle. Only reflow if the
+		// original graph renders successfully at its natural width.
+		full, fullErr := safeRender(src, g.config())
+		if fullErr != nil {
+			return out, err
+		}
+		if blockWidth(full) <= width {
+			return full, nil
+		}
+		out = full
+	}
+	if out2, err2 := safeRender(vertical, cfg); err2 == nil && blockWidth(out2) < blockWidth(out) {
 		return out2, nil
 	}
-	return out, err
+	return out, nil
 }
 
 // toTopDown rewrites an LR or RL flowchart header to TD.
@@ -253,7 +278,7 @@ func toTopDown(src string) (string, bool) {
 	if len(fields) < 2 {
 		return src, false
 	}
-	switch strings.ToUpper(fields[1]) {
+	switch strings.TrimSuffix(fields[1], ";") {
 	case "LR", "RL":
 	default:
 		return src, false

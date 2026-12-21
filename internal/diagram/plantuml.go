@@ -12,10 +12,10 @@ import (
 var errNotSupported = errors.New("not supported")
 
 // renderPlantUML draws a PlantUML block of the type typ.
-func renderPlantUML(typ, src string, width int, g *glyphs) (string, error) {
+func renderPlantUML(typ, src string, statements []plantStatement, width int, g *glyphs) (string, error) {
 	switch typ {
 	case "sequence":
-		m, err := translateSequence(src)
+		m, err := translateSequence(statements)
 		if err != nil {
 			return "", err
 		}
@@ -27,7 +27,7 @@ func renderPlantUML(typ, src string, width int, g *glyphs) (string, error) {
 		}
 		return drawTree(title, root, width, g), nil
 	case "state":
-		d, err := parsePlantState(src)
+		d, err := parsePlantState(statements)
 		if err != nil {
 			return "", err
 		}
@@ -42,23 +42,75 @@ var startRE = regexp.MustCompile(`^@start([a-z]+)`)
 // sequence diagram.
 var participantKinds = []string{"participant", "actor", "boundary", "control", "entity", "database", "collections", "queue"}
 
-// plantumlType returns the type of a PlantUML block: the keyword of its
-// @start line, or, for @startuml and a block without one, the type its
-// keywords name, as PlantUML picks it. A block with participants or messages
-// is a "sequence" diagram; any other block has no type.
-func plantumlType(src string) string {
+// A plantStatement keeps the original line number for fallback diagnostics.
+// A multiline note owns its body so that no pass reads it as statements.
+type plantStatement struct {
+	line     int
+	text     string
+	body     []string
+	unclosed bool
+}
+
+// readPlantUML reads the statements common to sequence and state diagrams.
+// Other @start types, including mindmaps, have their own syntax.
+func readPlantUML(src string) (string, []plantStatement) {
 	lines := strings.Split(src, "\n")
-	for _, l := range lines {
-		if m := startRE.FindStringSubmatch(strings.TrimSpace(l)); m != nil {
-			if m[1] != "uml" {
-				return m[1]
+	var statements []plantStatement
+	var start string
+	for i := 0; i < len(lines); i++ {
+		s := strings.TrimSpace(lines[i])
+		stmt := plantStatement{line: i + 1, text: s}
+		switch {
+		case strings.HasPrefix(s, "@start"):
+			if m := startRE.FindStringSubmatch(s); m != nil && start == "" {
+				start = m[1]
+				if start != "uml" && start != "sequence" && start != "state" {
+					return start, nil
+				}
 			}
-			break
+		case hasKeyword(s, "legend"), s == "header", s == "footer":
+			end := "end" + strings.Fields(s)[0]
+			for i++; i < len(lines) && !hasKeyword(strings.ReplaceAll(strings.TrimSpace(lines[i]), "end ", "end"), end); i++ {
+			}
+		case s == "" || strings.HasPrefix(s, "'") || strings.HasPrefix(s, "@end") ||
+			strings.HasPrefix(s, "!") || hasKeyword(s, "hide", "show", "header", "footer", "caption"):
+		case strings.HasPrefix(s, "/'"):
+			for i < len(lines) && !strings.HasSuffix(strings.TrimSpace(lines[i]), "'/") {
+				i++
+			}
+		case hasKeyword(s, "skinparam"):
+			if strings.HasSuffix(s, "{") {
+				for i++; i < len(lines) && strings.TrimSpace(lines[i]) != "}"; i++ {
+				}
+			}
+		default:
+			if !strings.Contains(s, ":") &&
+				(noteRE.MatchString(s) || plantStateNoteRE.MatchString(s) || plantLinkNoteRE.MatchString(s)) {
+				first := i + 1
+				for i++; i < len(lines); i++ {
+					lines[i] = strings.TrimSpace(lines[i])
+					if endNoteRE.MatchString(lines[i]) {
+						stmt.body = lines[first:i]
+						break
+					}
+				}
+				stmt.unclosed = i == len(lines)
+			}
+			statements = append(statements, stmt)
 		}
 	}
+	if start == "" || start == "uml" {
+		start = plantumlType(statements)
+	}
+	return start, statements
+}
+
+// plantumlType identifies a @startuml diagram, or one without a @start line,
+// from declaration and message statements.
+func plantumlType(statements []plantStatement) string {
 	seq := false
-	for _, l := range lines {
-		s := strings.TrimSpace(l)
+	for _, stmt := range statements {
+		s := stmt.text
 		switch {
 		case hasKeyword(s, "class", "interface", "enum", "abstract"):
 			return "class"
@@ -239,20 +291,19 @@ var (
 	blockRE      = regexp.MustCompile(`^(alt|loop|opt|break|critical|par|group)\b\s*(.*)$`)
 	elseRE       = regexp.MustCompile(`^else\b\s*(.*)$`)
 	activationRE = regexp.MustCompile(`^(activate|deactivate)\s+(.+)$`)
-	endNoteRE    = regexp.MustCompile(`^end\s*[hr]?note$`)
+	endNoteRE    = regexp.MustCompile(`(?i)^end\s*[hr]?note$`)
 )
 
 // translateSequence returns the mermaid sequenceDiagram of a PlantUML
 // sequence diagram: the participants in the order of their first
 // appearance, declared first, then the translated lines. The first line it
 // cannot read is the error "unsupported line N".
-func translateSequence(src string) (string, error) {
+func translateSequence(statements []plantStatement) (string, error) {
 	sq := &sequence{byName: map[string]*plantParticipant{}}
-	lines := strings.Split(src, "\n")
-	if err := sq.walk(lines, true); err != nil {
+	if err := sq.walk(statements, true); err != nil {
 		return "", err
 	}
-	if err := sq.walk(lines, false); err != nil {
+	if err := sq.walk(statements, false); err != nil {
 		return "", err
 	}
 	var b strings.Builder
@@ -283,33 +334,14 @@ func translateSequence(src string) (string, error) {
 	return b.String(), nil
 }
 
-// walk reads the lines of the diagram. The first pass only collects the
+// walk reads the statements of the diagram. The first pass only collects the
 // participants and the title; the second one writes the mermaid lines.
-func (sq *sequence) walk(lines []string, collect bool) error {
+func (sq *sequence) walk(statements []plantStatement, collect bool) error {
 	box, inBox := "", false
-	for i := 0; i < len(lines); i++ {
-		s := strings.TrimSpace(lines[i])
-		unsupported := fmt.Errorf("unsupported line %d", i+1)
+	for _, stmt := range statements {
+		s := stmt.text
 		switch {
-		case hasKeyword(s, "legend"), s == "header", s == "footer":
-			// A block up to endlegend, endheader or endfooter.
-			end := "end" + strings.Fields(s)[0]
-			for i < len(lines) && !hasKeyword(strings.ReplaceAll(strings.TrimSpace(lines[i]), "end ", "end"), end) {
-				i++
-			}
-		case s == "" || strings.HasPrefix(s, "'") || strings.HasPrefix(s, "@start") || strings.HasPrefix(s, "@end"),
-			strings.HasPrefix(s, "..."), strings.HasPrefix(s, "||"), strings.HasPrefix(s, "!"),
-			hasKeyword(s, "hide", "show", "header", "footer", "caption", "newpage", "create", "destroy"):
-		case strings.HasPrefix(s, "/'"):
-			for i < len(lines) && !strings.HasSuffix(strings.TrimSpace(lines[i]), "'/") {
-				i++
-			}
-		case hasKeyword(s, "skinparam"):
-			if strings.HasSuffix(s, "{") {
-				for i < len(lines) && strings.TrimSpace(lines[i]) != "}" {
-					i++
-				}
-			}
+		case strings.HasPrefix(s, "..."), strings.HasPrefix(s, "||"), hasKeyword(s, "newpage", "create", "destroy"):
 		case hasKeyword(s, "title"):
 			if collect {
 				sq.title = sq.text(strings.TrimSpace(strings.TrimPrefix(s, "title")))
@@ -320,7 +352,7 @@ func (sq *sequence) walk(lines []string, collect bool) error {
 			box, inBox = "", false
 		case hasKeyword(s, participantKinds...):
 			if !sq.declare(s, box, inBox) {
-				return unsupported
+				return unsupportedLine(stmt.line)
 			}
 		case hasKeyword(s, "autonumber"):
 			if !collect && !strings.HasPrefix(s, "autonumber stop") && !strings.HasPrefix(s, "autonumber resume") {
@@ -331,11 +363,9 @@ func (sq *sequence) walk(lines []string, collect bool) error {
 				sq.collect(s)
 				continue
 			}
-			end, ok := sq.line(lines, i)
-			if !ok {
-				return unsupported
+			if !sq.line(stmt) {
+				return unsupportedLine(stmt.line)
 			}
-			i = end
 		}
 	}
 	return nil
@@ -455,18 +485,17 @@ func (sq *sequence) noteOverAll(text string) {
 	}
 }
 
-// line translates the line i and returns the index of its last line: a note
-// can continue on the next lines.
-func (sq *sequence) line(lines []string, i int) (int, bool) {
-	s := strings.TrimSpace(lines[i])
+// line translates one statement of the sequence diagram.
+func (sq *sequence) line(stmt plantStatement) bool {
+	s := stmt.text
 	if m, ok := parseMessage(s); ok {
 		sq.message(m)
-		return i, true
+		return true
 	}
 	switch {
 	case s == "end":
 		if len(sq.blocks) == 0 {
-			return i, false
+			return false
 		}
 		top := sq.blocks[len(sq.blocks)-1]
 		sq.blocks = sq.blocks[:len(sq.blocks)-1]
@@ -475,7 +504,7 @@ func (sq *sequence) line(lines []string, i int) (int, bool) {
 		}
 	case hasKeyword(s, "return"):
 		if len(sq.active) == 0 {
-			return i, false
+			return false
 		}
 		a := sq.active[len(sq.active)-1]
 		sq.active = sq.active[:len(sq.active)-1]
@@ -486,7 +515,7 @@ func (sq *sequence) line(lines []string, i int) (int, bool) {
 		m := refRE.FindStringSubmatch(s)
 		sq.out = append(sq.out, "note over "+sq.ids(m[1])+": ref "+sq.text(m[2]))
 	case noteRE.MatchString(s):
-		return sq.note(lines, i, noteRE.FindStringSubmatch(s))
+		return sq.note(stmt, noteRE.FindStringSubmatch(s))
 	case blockRE.MatchString(s):
 		m := blockRE.FindStringSubmatch(s)
 		sq.blocks = append(sq.blocks, m[1])
@@ -497,7 +526,7 @@ func (sq *sequence) line(lines []string, i int) (int, bool) {
 		}
 	case elseRE.MatchString(s):
 		if len(sq.blocks) == 0 {
-			return i, false
+			return false
 		}
 		kw := "else"
 		if sq.blocks[len(sq.blocks)-1] == "par" {
@@ -514,9 +543,9 @@ func (sq *sequence) line(lines []string, i int) (int, bool) {
 		}
 		sq.out = append(sq.out, m[1]+" "+id)
 	default:
-		return i, false
+		return false
 	}
-	return i, true
+	return true
 }
 
 // ids returns the mermaid ids of a comma-separated list of names.
@@ -563,25 +592,20 @@ func (sq *sequence) message(m plantMessage) {
 	sq.lastFrom, sq.lastTo = from, to
 }
 
-// note translates a note; one without ": text" continues up to "end note",
-// and its lines are joined with spaces.
-func (sq *sequence) note(lines []string, i int, m []string) (int, bool) {
+// note translates a note, joining its lines with spaces.
+func (sq *sequence) note(stmt plantStatement, m []string) bool {
+	if stmt.unclosed {
+		return false
+	}
 	where, names, text := m[1], m[2], m[3]
-	if !strings.Contains(lines[i], ":") {
-		var parts []string
-		for i++; i < len(lines) && !endNoteRE.MatchString(strings.TrimSpace(lines[i])); i++ {
-			parts = append(parts, strings.TrimSpace(lines[i]))
-		}
-		if i == len(lines) {
-			return i, false
-		}
-		text = strings.Join(parts, " ")
+	if stmt.body != nil {
+		text = strings.Join(stmt.body, " ")
 	}
 	text = sq.text(text)
 	switch where {
 	case "left of", "right of", "over":
 		if names == "" {
-			return i, false
+			return false
 		}
 		sq.out = append(sq.out, "note "+where+" "+sq.ids(names)+": "+text)
 	case "left", "right":
@@ -590,13 +614,13 @@ func (sq *sequence) note(lines []string, i int, m []string) (int, bool) {
 			target = sq.lastTo
 		}
 		if target == "" {
-			return i, false
+			return false
 		}
 		sq.out = append(sq.out, "note "+where+" of "+target+": "+text)
 	case "across":
 		sq.noteOverAll(text)
 	}
-	return i, true
+	return true
 }
 
 // plantNodeRE matches a node line of a PlantUML mindmap: the depth
@@ -686,31 +710,12 @@ var plantKinds = map[string]stateKind{"choice": stateChoice, "fork": stateBar, "
 
 // parsePlantState reads a PlantUML state diagram into the model of mermaid
 // state diagrams.
-func parsePlantState(src string) (*stateDiagram, error) {
-	lines := strings.Split(src, "\n")
+func parsePlantState(statements []plantStatement) (*stateDiagram, error) {
 	d := newStateDiagram()
-	for i := 0; i < len(lines); i++ {
-		n := i + 1
-		s := strings.TrimSpace(lines[i])
+	for _, stmt := range statements {
+		n, s := stmt.line, stmt.text
 		switch {
-		case hasKeyword(s, "legend"), s == "header", s == "footer":
-			// A block up to endlegend, endheader or endfooter.
-			end := "end" + strings.Fields(s)[0]
-			for i < len(lines) && !hasKeyword(strings.ReplaceAll(strings.TrimSpace(lines[i]), "end ", "end"), end) {
-				i++
-			}
-		case s == "" || strings.HasPrefix(s, "'") || strings.HasPrefix(s, "@start") || strings.HasPrefix(s, "@end"),
-			strings.HasPrefix(s, "!"), hasKeyword(s, "hide", "show", "scale", "header", "footer", "caption"):
-		case strings.HasPrefix(s, "/'"):
-			for i < len(lines) && !strings.HasSuffix(strings.TrimSpace(lines[i]), "'/") {
-				i++
-			}
-		case hasKeyword(s, "skinparam"):
-			if strings.HasSuffix(s, "{") {
-				for i < len(lines) && strings.TrimSpace(lines[i]) != "}" {
-					i++
-				}
-			}
+		case hasKeyword(s, "scale"):
 		case hasKeyword(s, "title"):
 			d.title = strings.ReplaceAll(strings.TrimSpace(strings.TrimPrefix(s, "title")), `\n`, " ")
 		case s == "left to right direction":
@@ -726,11 +731,8 @@ func parsePlantState(src string) (*stateDiagram, error) {
 				return nil, unsupportedLine(n)
 			}
 		case strings.HasPrefix(s, "note "):
-			if !d.plantNote(s, lines, &i) {
-				if i < 0 {
-					return nil, unclosedBlock(n)
-				}
-				return nil, unsupportedLine(n)
+			if err := d.plantNote(stmt); err != nil {
+				return nil, err
 			}
 		case strings.HasPrefix(s, "state "):
 			if !d.plantDeclare(s, n) {
@@ -837,9 +839,9 @@ func (d *stateDiagram) history(owner *state, h string) *state {
 	return s
 }
 
-// plantNote reads a note of a PlantUML state diagram at the line *i and
-// moves *i to its last line. It sets *i to -1 when "end note" is missing.
-func (d *stateDiagram) plantNote(s string, lines []string, i *int) bool {
+// plantNote reads a note attached to a state or to the previous transition.
+func (d *stateDiagram) plantNote(stmt plantStatement) error {
+	s := stmt.text
 	note := stateNote{}
 	var inline string
 	if m := plantStateNoteRE.FindStringSubmatch(s); m != nil {
@@ -847,17 +849,24 @@ func (d *stateDiagram) plantNote(s string, lines []string, i *int) bool {
 	} else if m := plantLinkNoteRE.FindStringSubmatch(s); m != nil && len(d.transitions) > 0 {
 		note.link, inline = d.transitions[len(d.transitions)-1], m[1]
 	} else {
-		return false
+		return unsupportedLine(stmt.line)
 	}
-	text, last, ok := noteText(inline, strings.Contains(s, ":"), lines, *i)
-	if !ok {
-		*i = -1
-		return false
+	if stmt.unclosed {
+		return unclosedBlock(stmt.line)
+	}
+	text := strings.TrimSpace(inline)
+	if stmt.body != nil {
+		var parts []string
+		for _, line := range stmt.body {
+			if line != "" {
+				parts = append(parts, line)
+			}
+		}
+		text = strings.Join(parts, " ")
 	}
 	note.text = strings.ReplaceAll(text, `\n`, " ")
 	d.notes = append(d.notes, note)
-	*i = last
-	return true
+	return nil
 }
 
 // plantLines splits a PlantUML text at its \n line breaks.

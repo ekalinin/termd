@@ -235,7 +235,8 @@ func (r *renderer) block(n ast.Node, width int) (Block, bool) {
 // rule is the horizontal line of a thematic break, drawn with the
 // character line in the marker style ms.
 func rule(width int, line string, ms style.Style) Block {
-	return Block{Lines: []text.Line{{{Text: strings.Repeat(line, width), Style: ms}}}}
+	// Nested containers can consume the entire width. Keep the line for their markers.
+	return Block{Lines: []text.Line{{{Text: strings.Repeat(line, max(0, width)), Style: ms}}}}
 }
 
 func anyWide(blocks []Block) bool {

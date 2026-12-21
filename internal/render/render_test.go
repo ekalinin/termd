@@ -247,6 +247,28 @@ func TestThematicBreak(t *testing.T) {
 	}
 }
 
+func TestNestedThematicBreakWidth(t *testing.T) {
+	for _, ascii := range []bool{false, true} {
+		for _, depth := range []int{1, 2} {
+			src := strings.Repeat("> ", depth) + "---\n\nAfter\n"
+			indent := 2 * depth
+			for _, width := range []int{indent - 1, indent, indent + 1} {
+				opts := plain(width)
+				opts.ASCII = ascii
+				m := opts.marks()
+				want := strings.Repeat(m.quote+" ", depth)
+				if width > indent {
+					want += m.rule
+				}
+				got := renderLines(src, opts)
+				if len(got) < 3 || strings.TrimSpace(got[0]) != strings.TrimSpace(want) || strings.Join(got[1:], "") != "After" {
+					t.Errorf("ASCII=%t depth=%d width=%d: got %q, want %q followed by After", ascii, depth, width, got, want)
+				}
+			}
+		}
+	}
+}
+
 func TestImagesAndHTML(t *testing.T) {
 	got := Render([]byte("![architecture](docs/arch.png)\n\n<details><summary>More</summary>text</details>\n"), plain(80))
 	if !strings.Contains(got, "[image: architecture] (docs/arch.png)") {

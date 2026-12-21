@@ -279,3 +279,17 @@ func TestInvalidFlowchartDirection(t *testing.T) {
 		}
 	}
 }
+
+func TestVerticalFlowchartCompactPanic(t *testing.T) {
+	const src = `flowchart TD
+X --> A[Task] & B[Task]
+A -->|retry| B
+B -->|abort| A
+A -->|after| A`
+	for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+		got := render(t, "mermaid", src, 30)
+		if !strings.Contains(got, "after") || !strings.HasSuffix(got, "Task (A) --> Task (B): retry\nTask (B) --> Task (A): abort") {
+			t.Errorf("want the self loop and both directed notes, got\n%s", got)
+		}
+	}
+}

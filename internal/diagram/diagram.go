@@ -239,27 +239,19 @@ func fitFlowchart(src string, width int, g *glyphs) (string, error) {
 	cfg := g.config()
 	cfg.MaxWidth = width
 	out, err := safeRender(src, cfg)
-	if err != nil && !errors.Is(err, errRendererPanic) {
-		return out, err
+	// Compact spacing can panic even on a vertical graph. Try normal
+	// spacing before considering a direction change. Preserve parse errors.
+	if width > 0 && errors.Is(err, errRendererPanic) {
+		if full, fullErr := safeRender(src, g.config()); fullErr == nil {
+			out, err = full, nil
+		}
 	}
-	if err == nil && blockWidth(out) <= width {
-		return out, nil
+	if err != nil || width <= 0 || blockWidth(out) <= width {
+		return out, err
 	}
 	vertical, ok := toTopDown(src)
 	if !ok {
-		return out, err
-	}
-	if err != nil {
-		// A compact layout can panic on a cycle. Only reflow if the
-		// original graph renders successfully at its natural width.
-		full, fullErr := safeRender(src, g.config())
-		if fullErr != nil {
-			return out, err
-		}
-		if blockWidth(full) <= width {
-			return full, nil
-		}
-		out = full
+		return out, nil
 	}
 	if out2, err2 := safeRender(vertical, cfg); err2 == nil && blockWidth(out2) < blockWidth(out) {
 		return out2, nil

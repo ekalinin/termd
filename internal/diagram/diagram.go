@@ -214,24 +214,6 @@ func result(out string, width int) Result {
 	return res
 }
 
-// renderFlowchart keeps the labels of opposite arrows readable even when
-// the library routes both arrows through the same cells.
-func renderFlowchart(src string, width int, g *glyphs) (string, error) {
-	out, err := fitFlowchart(src, width, g)
-	if err != nil {
-		return out, err
-	}
-	updated, notes := flowchartLabels(src, out, width, g)
-	if len(notes) == 0 {
-		return out, nil
-	}
-	out, err = fitFlowchart(updated, width, g)
-	if err != nil {
-		return "", err
-	}
-	return out + "\n\n" + strings.Join(notes, "\n"), nil
-}
-
 // fitFlowchart fits a flowchart into width: first with compacted spacing,
 // then, for a horizontal flowchart, laid out top-to-bottom. The narrower
 // result wins when neither fits.

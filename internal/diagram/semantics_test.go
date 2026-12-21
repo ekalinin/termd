@@ -237,6 +237,37 @@ A[Task] -->|fallback| B[Task]
 B -->|recover| A`,
 			[]string{"Task (A)", "Task (B)"}, "Task (A) --> Task (B): fallback\nTask (B) --> Task (A): recover",
 		},
+		{
+			"grouped label on two opposite pairs",
+			`flowchart TD
+X --> A & B
+A -->|retry| B & C
+B -->|cancel| A
+C -->|back| A
+B --> C`,
+			[]string{"retry    back"}, "A --> B: retry\nB --> A: cancel",
+		},
+		{
+			"subgraph title matches missing label",
+			`flowchart TD
+subgraph pass
+X --> A & B
+A -->|pass| B
+B -->|fail| A
+end`,
+			[]string{"pass"}, "A --> B: pass\nB --> A: fail",
+		},
+		{
+			"subgraph end matches visible label",
+			`flowchart TD
+subgraph Job
+A -->|end| B
+B -->|retry| A
+X --> A
+X --> B
+end`,
+			[]string{"end", "retry"}, "",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -290,6 +321,23 @@ A -->|after| A`
 		got := render(t, "mermaid", src, 30)
 		if !strings.Contains(got, "after") || !strings.HasSuffix(got, "Task (A) --> Task (B): retry\nTask (B) --> Task (A): abort") {
 			t.Errorf("want the self loop and both directed notes, got\n%s", got)
+		}
+	}
+}
+
+func TestFlowchartKeepsNeighbouringLabels(t *testing.T) {
+	const src = `flowchart TD
+X --> A[Task] & B[Task]
+A -->|retry| B
+B -->|abort| A
+C -->|quit| B
+B -->|save| C`
+	for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+		got := render(t, "mermaid", src, 30)
+		chart, notes, _ := strings.Cut(got, "\n\n")
+		if !strings.Contains(chart, "quit") || !strings.Contains(chart, "save") ||
+			notes != "Task (A) --> Task (B): retry\nTask (B) --> Task (A): abort" {
+			t.Errorf("expected separate quit and save labels and only A/B notes, got\n%s", got)
 		}
 	}
 }

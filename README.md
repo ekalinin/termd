@@ -46,6 +46,8 @@ go install github.com/ekalinin/termd/cmd/termd@latest
 
 Prebuilt binaries for Linux, macOS and Windows on amd64 and arm64 are attached to every [release](https://github.com/ekalinin/termd/releases). Unpack the archive for your platform and put `termd` on your `PATH`; `checksums.txt` holds the SHA-256 of every archive. On macOS, a binary downloaded with a browser is quarantined by Gatekeeper; `xattr -d com.apple.quarantine termd` removes the attribute. The Windows binaries are best-effort: termd does not enable virtual terminal processing in the console and was not tested on Windows.
 
+The installation methods above give you the latest stable release. In v0.3.0, `--ascii` and `--base-url` are not available, Mermaid Gantt and state diagrams and PlantUML state diagrams fall back to source, and link output differs from the examples below. To try these unreleased features, build from the current `main` branch and run `./termd` in place of `termd` in the examples.
+
 From source:
 
 ```sh

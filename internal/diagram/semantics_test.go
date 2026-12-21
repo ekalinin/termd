@@ -439,3 +439,21 @@ Task (Ready): first`
 		}
 	}
 }
+
+func TestSpacesOverFlowchartStrokes(t *testing.T) {
+	for _, tt := range []struct{ direction, arrow, label, unicode, ascii string }{
+		{"TD", "-->", "can run", "can│run", "can|run"},
+		{"LR", "-.->", "on error", "on┄error", "on error"},
+		{"LR", "==>", "on error", "on━error", "on=error"},
+	} {
+		src := "flowchart " + tt.direction + "\nA " + tt.arrow + "|" + tt.label + "| B\nB -->|recover| A\nX --> A & B"
+		for _, tc := range []struct{ got, want string }{
+			{drawn(t, "mermaid", src, 80), tt.unicode},
+			{drawnASCII(t, "mermaid", src, 80), tt.ascii},
+		} {
+			if strings.Contains(tc.got, "\n\n") || !strings.Contains(tc.got, tc.want) || !strings.Contains(tc.got, "recover") {
+				t.Errorf("want %q and recover on their paths, got\n%s", tc.want, tc.got)
+			}
+		}
+	}
+}

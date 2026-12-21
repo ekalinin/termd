@@ -1145,3 +1145,27 @@ func TestASCIIMode(t *testing.T) {
 		}
 	}
 }
+
+func TestRepeatedLabelsReuseDrawing(t *testing.T) {
+	const branch = "flowchart TD\nX --> A & B\nA -->|retry| B\nB -->|abort| A\n"
+	const edges = 12
+	var src strings.Builder
+	src.WriteString(branch)
+	for i := range edges {
+		fmt.Fprintf(&src, "N%d -->|next| N%d\n", i, i+1)
+	}
+	orig := renderDiagram
+	defer func() { renderDiagram = orig }()
+	calls := 0
+	renderDiagram = func(input string, cfg *mdiagram.Config) (string, mrender.WidthStatus, error) {
+		calls++
+		return orig(input, cfg)
+	}
+	got := drawn(t, "mermaid", src.String(), 80)
+	if strings.Count(got, "next") != edges || !strings.HasSuffix(got, "A --> B: retry\nB --> A: abort") {
+		t.Errorf("missing transition labels in\n%s", got)
+	}
+	if calls > 2 {
+		t.Errorf("got %d renders, want just the initial drawing and the redraw", calls)
+	}
+}

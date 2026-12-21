@@ -136,29 +136,42 @@ func renderFlowchart(src string, width int, g *glyphs) (string, error) {
 	return c.restoreLabels(out, width, g), nil
 }
 
-// visible checks a specific edge. When the same text occurs elsewhere
-// (including a node or a subgraph title), hide just this copy and see
-// whether that removes an occurrence from the drawing.
-func (c *flowchart) visible(l flowLabel, src, out string, width int, g *glyphs) bool {
-	count := func(drawing string) int {
-		n := strings.Count(drawing, l.text)
-		if inline := strings.ReplaceAll(l.text, " ", g.horizontal); inline != l.text {
-			n += strings.Count(drawing, inline)
+// A space in a label leaves the stroke underneath visible. Each space
+// can fall on a different cell, including vertical and styled strokes.
+func countLabel(drawing, label string, ascii bool) int {
+	if strings.Contains(label, " ") {
+		cell := "[ │─┆┄┃━]"
+		if ascii {
+			cell = "[ |:I=-]"
 		}
-		return n
+		pattern := strings.ReplaceAll(regexp.QuoteMeta(label), " ", cell)
+		if re, err := regexp.Compile(pattern); err == nil {
+			return len(re.FindAllStringIndex(drawing, -1))
+		}
 	}
-	n := count(out)
-	if n == 0 {
-		return false
+	return strings.Count(drawing, label)
+}
+
+// Check repeated labels as a group. Only when some copies are missing
+// do we need to hide a specific edge to tell which copy survived. The
+// source count includes possible matches in captions and subgraph titles.
+func (c *flowchart) visibility(src, out string, width int, g *glyphs) func(flowLabel) bool {
+	group := map[string]bool{}
+	return func(l flowLabel) bool {
+		if visible, ok := group[l.text]; ok {
+			return visible
+		}
+		n := countLabel(out, l.text, g.ascii)
+		if n == 0 || n >= strings.Count(src, l.text) {
+			group[l.text] = n > 0
+			return n > 0
+		}
+		line := c.lines[l.line]
+		c.lines[l.line] = l.blank
+		without, err := fitFlowchart(strings.Join(c.lines, "\n"), width, g)
+		c.lines[l.line] = line
+		return err != nil || countLabel(without, l.text, g.ascii) < n
 	}
-	if strings.Count(src, l.text) == 1 {
-		return true
-	}
-	line := c.lines[l.line]
-	c.lines[l.line] = l.blank
-	without, err := fitFlowchart(strings.Join(c.lines, "\n"), width, g)
-	c.lines[l.line] = line
-	return err != nil || count(without) < n
 }
 
 // restoreLabels only considers opposite transitions between branches
@@ -169,12 +182,13 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 	}
 	move := map[flowEdge]bool{}
 	src := strings.Join(c.lines, "\n")
+	visible := c.visibility(src, out, width, g)
 	for _, l := range c.labels {
 		e := l.edge
 		if move[e] || !c.incoming[e.from][e.to] || len(c.incoming[e.from]) < 2 || len(c.incoming[e.to]) < 2 {
 			continue
 		}
-		if !c.visible(l, src, out, width, g) {
+		if !visible(l) {
 			move[e], move[e.reverse()] = true, true
 		}
 	}
@@ -202,9 +216,10 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 			clear(c.aliases)
 			return out
 		}
+		visible = c.visibility(src, next, layoutWidth, g)
 		retry := false
 		for _, l := range c.labels {
-			if move[l.edge] || c.visible(l, src, next, layoutWidth, g) {
+			if move[l.edge] || visible(l) {
 				continue
 			}
 			retry = true

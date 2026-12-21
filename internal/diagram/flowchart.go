@@ -13,7 +13,7 @@ const (
 	flowShape = `(?:\[(?:"(?:[^"\\]|\\.)*"|[^\]]*)\]|\([^)]*\)|\{\{[^}]*\}\}|\{[^}]*\})`
 	// The > of an asymmetric box cannot be the tip of an arrow in A-->B[Text].
 	flowAsym        = `[\p{L}\p{N}_.-]*[\p{L}\p{N}_.]>[^\]]*\]`
-	flowNodePattern = `(?:` + flowAsym + `|` + flowID + flowShape + `?)(?::::[\w-]+)?`
+	flowNodePattern = `(?:` + flowAsym + `|` + flowID + flowShape + `?)(?::::[\w-]+)?;?`
 	flowTargets     = flowNodePattern + `(?:\s+&\s+` + flowNodePattern + `)*`
 	flowArrow       = `(?:-->|-\.->|==>)`
 )
@@ -21,8 +21,7 @@ const (
 var (
 	flowNodeRE  = regexp.MustCompile(flowNodePattern)
 	flowArrowRE = regexp.MustCompile(flowArrow)
-	flowLineRE  = regexp.MustCompile(`^(` + flowNodePattern +
-		`)(?:\s*(` + flowArrow + `)\s*(?:\|(.+?)\|)?\s*(` + flowTargets + `))?\s*;?\s*(?:%%.*)?$`)
+	flowPartRE  = regexp.MustCompile(`^\s*(?:\|(.+?)\|\s*)?(` + flowTargets + `)\s*(?:%%.*)?$`)
 )
 
 // id is the user's identifier, even when a state uses a generated
@@ -39,13 +38,16 @@ func (e flowEdge) reverse() flowEdge { return flowEdge{e.to, e.from} }
 
 type flowLabel struct {
 	edge        flowEdge
-	line        int
-	text, blank string
+	line, start int
+	text        string
 }
 
-// Keep a separate source line for each labelled edge, including each
-// target of a group. This lets us hide one label without affecting its
-// siblings. The first drawing still uses the original source.
+// Replace only the bytes inside the pipes. mermaid-ascii reserves
+// space by byte length, so offsets of other labels in a chain stay valid.
+func (l flowLabel) hide(line string) string {
+	return line[:l.start] + strings.Repeat(" ", len(l.text)) + line[l.start+len(l.text):]
+}
+
 type flowchart struct {
 	lines    []string
 	nodes    map[string]flowNode
@@ -62,31 +64,23 @@ func newFlowchart() *flowchart {
 	}
 }
 
-func (c *flowchart) link(edge flowEdge, left, arrow, label, right string) {
-	from, to := edge.from, edge.to
-	if from != to {
-		if c.incoming[to] == nil {
-			c.incoming[to] = map[string]bool{}
+func (c *flowchart) link(edge flowEdge, label string, start int) {
+	if edge.from != edge.to {
+		if c.incoming[edge.to] == nil {
+			c.incoming[edge.to] = map[string]bool{}
 		}
-		c.incoming[to][from] = true
+		c.incoming[edge.to][edge.from] = true
 	}
-	if label == "" {
-		return
+	if label != "" {
+		c.labels = append(c.labels, flowLabel{edge, len(c.lines) - 1, start, label})
 	}
-	// mermaid-ascii reserves space using the byte length of the label.
-	prefix, suffix := left+" "+arrow+"|", "| "+right
-	c.labels = append(c.labels, flowLabel{
-		edge: edge, line: len(c.lines), text: label,
-		blank: prefix + strings.Repeat(" ", len(label)) + suffix,
-	})
-	c.lines = append(c.lines, prefix+label+suffix)
 }
 
 // nodeID records explicit captions as the renderer does. The two
 // double delimiters it recognises are [(...)] and {{...}}.
 func (c *flowchart) nodeID(token string) string {
 	i := strings.IndexAny(token, "[({>")
-	if i < 0 {
+	if i < 0 || strings.HasSuffix(token, ";") {
 		id, _, _ := strings.Cut(token, ":::")
 		if _, ok := c.nodes[id]; !ok {
 			c.nodes[id] = flowNode{id, id}
@@ -117,23 +111,81 @@ func renderFlowchart(src string, width int, g *glyphs) (string, error) {
 	header := headerLine(lines)
 	c.lines = lines[: header+1 : header+1]
 	for _, line := range lines[header+1:] {
-		s := strings.TrimSpace(line)
-		m := flowLineRE.FindStringSubmatch(s)
-		// Leave subgraph boundaries and chains such as
-		// A -->|x| B -->|y| C entirely to the renderer.
-		if m == nil || m[1] == "end" && m[2] == "" || flowArrowRE.MatchString(m[3]) {
-			c.lines = append(c.lines, line)
-			continue
-		}
-		from := c.nodeID(m[1])
-		for _, target := range flowNodeRE.FindAllString(m[4], -1) {
-			c.link(flowEdge{from, c.nodeID(target)}, m[1], m[2], m[3], target)
-		}
-		if m[3] == "" {
-			c.lines = append(c.lines, line)
-		}
+		c.addLine(line)
 	}
 	return c.restoreLabels(out, width, g), nil
+}
+
+// A chain consists of node groups separated by arrows. Each group can
+// have a label on its incoming arrow, including a guard containing ||.
+type flowPart struct {
+	nodes []string
+	label string
+	start int
+}
+
+func flowParts(line string) []flowPart {
+	arrows := flowArrowRE.FindAllStringIndex(line, -1)
+	var parts []flowPart
+	start := 0
+	for i := 0; i <= len(arrows); i++ {
+		end := len(line)
+		if i < len(arrows) {
+			end = arrows[i][0]
+		}
+		m := flowPartRE.FindStringSubmatchIndex(line[start:end])
+		if m == nil || i == 0 && m[2] >= 0 {
+			return nil
+		}
+		part := flowPart{nodes: flowNodeRE.FindAllString(line[start+m[4]:start+m[5]], -1)}
+		if m[2] >= 0 {
+			part.start = start + m[2]
+			part.label = line[part.start : start+m[3]]
+		}
+		parts = append(parts, part)
+		if strings.Contains(line[start+m[5]:end], "%%") {
+			break
+		}
+		if i < len(arrows) {
+			start = arrows[i][1]
+		}
+	}
+	return parts
+}
+
+func (c *flowchart) addLine(line string) {
+	parts := flowParts(line)
+	// Split a labelled fan-out so that moving one label keeps the other
+	// targets labelled. Preserve the original spelling of every node,
+	// including a trailing semicolon, which is part of the renderer's ID.
+	if len(parts) == 2 && len(parts[0].nodes) == 1 && len(parts[1].nodes) > 1 && parts[1].label != "" {
+		p := parts[1]
+		prefix := line[:p.start+len(p.label)+1] + " "
+		from := c.nodeID(parts[0].nodes[0])
+		for _, target := range p.nodes {
+			c.lines = append(c.lines, prefix+target)
+			c.link(flowEdge{from, c.nodeID(target)}, p.label, p.start)
+		}
+		return
+	}
+	c.lines = append(c.lines, line)
+	if len(parts) == 1 && parts[0].nodes[0] == "end" {
+		return
+	}
+	var from string
+	for _, p := range parts {
+		var to string
+		for _, token := range p.nodes {
+			to = c.nodeID(token)
+			if from != "" && (len(p.nodes) == 1 || p.label == "") {
+				c.link(flowEdge{from, to}, p.label, p.start)
+			}
+		}
+		from = ""
+		if len(p.nodes) == 1 {
+			from = to
+		}
+	}
 }
 
 // A space in a label leaves the stroke underneath visible. Each space
@@ -167,11 +219,32 @@ func (c *flowchart) visibility(src, out string, width int, g *glyphs) func(flowL
 			return n > 0
 		}
 		line := c.lines[l.line]
-		c.lines[l.line] = l.blank
+		c.lines[l.line] = l.hide(c.lines[l.line])
 		without, err := fitFlowchart(strings.Join(c.lines, "\n"), width, g)
 		c.lines[l.line] = line
 		return err != nil || countLabel(without, l.text, g.ascii) < n
 	}
+}
+
+// Compare the visible heads in each direction, including unlabelled
+// edges. In ASCII, count a horizontal head next to a box border and
+// exclude the letter v in words such as "recover".
+var asciiDownRE = regexp.MustCompile(`\bv\b`)
+
+func keepsArrowheads(before, after string, ascii bool) bool {
+	heads := []string{"◄", "►", "▲", "▼", "◤", "◥", "◢", "◣"}
+	if ascii {
+		heads = []string{"|<", ">|", "^"}
+		if len(asciiDownRE.FindAllStringIndex(after, -1)) < len(asciiDownRE.FindAllStringIndex(before, -1)) {
+			return false
+		}
+	}
+	for _, head := range heads {
+		if strings.Count(after, head) < strings.Count(before, head) {
+			return false
+		}
+	}
+	return true
 }
 
 // restoreLabels only considers opposite transitions between branches
@@ -206,7 +279,7 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 		notes := c.moveLabels(move, width, layoutWidth == 0)
 		src = strings.Join(c.lines, "\n")
 		next, err := fitFlowchart(src, layoutWidth, g)
-		if err != nil {
+		if err != nil || !keepsArrowheads(out, next, g.ascii) {
 			if layoutWidth > 0 {
 				layoutWidth = 0
 				continue
@@ -260,7 +333,7 @@ func (c *flowchart) moveLabels(move map[flowEdge]bool, width int, splitID bool) 
 	var notes []string
 	for _, l := range c.labels {
 		if move[l.edge] {
-			c.lines[l.line] = l.blank
+			c.lines[l.line] = l.hide(c.lines[l.line])
 			note := name(l.edge.from) + " --> " + name(l.edge.to) + ": " + l.text
 			notes = append(notes, wrapHanging(note, width)...)
 		}

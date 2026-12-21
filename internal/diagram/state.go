@@ -488,10 +488,13 @@ func (d *stateDiagram) flowchart(r *region, g *glyphs) *flowchart {
 		}
 		from, to := ids[a], ids[z]
 		label := strings.TrimSpace(brRE.ReplaceAllString(t.label, " "))
-		c.link(flowEdge{from, to}, from, "-->", label, to)
-		if label == "" {
-			c.lines = append(c.lines, from+" --> "+to)
+		prefix := from + " -->"
+		line := prefix + " " + to
+		if label != "" {
+			line = prefix + "|" + label + "| " + to
 		}
+		c.lines = append(c.lines, line)
+		c.link(flowEdge{from, to}, label, len(prefix)+1)
 	}
 	return c
 }

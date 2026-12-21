@@ -457,3 +457,49 @@ func TestSpacesOverFlowchartStrokes(t *testing.T) {
 		}
 	}
 }
+
+func TestRedrawKeepsArrowheads(t *testing.T) {
+	const src = `flowchart TD
+X --> A[Task] & B[Task] & C
+A -->|retry| B
+B -->|abort| A
+B --> C
+C --> B`
+	for _, tt := range []struct{ got, want string }{
+		{drawn(t, "mermaid", src, 40), "├◄───►┤ C"},
+		{drawnASCII(t, "mermaid", src, 40), "|<--->| C"},
+	} {
+		if !strings.Contains(tt.got, tt.want) || !strings.HasSuffix(tt.got, "Task (A) --> Task (B): retry\nTask (B) --> Task (A): abort") {
+			t.Errorf("want both directions to and from C and notes for A/B, got\n%s", tt.got)
+		}
+	}
+}
+
+func TestRedrawPreservesFlowchartLines(t *testing.T) {
+	const branch = `flowchart TD
+X --> A[Task] & B[Task]
+A -->|retry| B
+B -->|abort| A
+`
+	for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+		got := render(t, "mermaid", branch+"C -->|quit| B -->|save| C", 30)
+		chart, notes, _ := strings.Cut(got, "\n\n")
+		if !strings.Contains(chart, "quit") || !strings.Contains(chart, "save") ||
+			notes != "Task (A) --> Task (B): retry\nTask (B) --> Task (A): abort" {
+			t.Errorf("lost a chain label during redraw:\n%s", got)
+		}
+
+		got = render(t, "mermaid", branch+"A[First] --> C --> D", 80)
+		chart, notes, _ = strings.Cut(got, "\n\n")
+		if !strings.Contains(chart, "First") || notes != "First --> Task: retry\nTask --> First: abort" {
+			t.Errorf("lost the caption from the chain:\n%s", got)
+		}
+
+		src := strings.ReplaceAll(branch, "[Task]", "") + "C -->|save| D;\nE --> D;"
+		got = render(t, "mermaid", src, 80)
+		chart, notes, _ = strings.Cut(got, "\n\n")
+		if strings.Count(chart, "D") != 1 || !strings.Contains(chart, "D;") || !strings.Contains(chart, "save") || notes != "A --> B: retry\nB --> A: abort" {
+			t.Errorf("expected a single shared D; node:\n%s", got)
+		}
+	}
+}

@@ -276,7 +276,7 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 	layoutWidth := width
 	for {
 		c.lines = c.lines[:lineCount]
-		notes := c.moveLabels(move, width, layoutWidth == 0)
+		notes := c.moveLabels(move, width, layoutWidth == 0, g)
 		src = strings.Join(c.lines, "\n")
 		next, err := fitFlowchart(src, layoutWidth, g)
 		if err != nil || !keepsArrowheads(out, next, g.ascii) {
@@ -308,7 +308,7 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 	}
 }
 
-func (c *flowchart) moveLabels(move map[flowEdge]bool, width int, splitID bool) []string {
+func (c *flowchart) moveLabels(move map[flowEdge]bool, width int, splitID bool, g *glyphs) []string {
 	uses := map[string]int{}
 	for _, node := range c.nodes {
 		uses[node.text()]++
@@ -324,7 +324,14 @@ func (c *flowchart) moveLabels(move map[flowEdge]bool, width int, splitID bool) 
 			return name
 		}
 		if uses[node.text()] > 1 && node.id != "" {
-			node.caption += sep + "(" + node.id + ")"
+			// The ID is caption text too. It may contain arrow syntax,
+			// or the new name may already belong to another node.
+			base := node.caption + sep + "(" + breakLinks(node.id, g.ascii) + ")"
+			node.caption = base
+			for i := 2; uses[node.text()] > 0; i++ {
+				node.caption = fmt.Sprintf("%s #%d", base, i)
+			}
+			uses[node.text()]++
 			c.lines = append(c.lines, fmt.Sprintf(`%s["%s"]`, key, node.caption))
 			c.aliases[node.id] = node.text()
 		}

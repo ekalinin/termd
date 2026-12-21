@@ -503,3 +503,68 @@ B -->|abort| A
 		}
 	}
 }
+
+func TestStateIDCannotIntroduceLinks(t *testing.T) {
+	const src = `stateDiagram-v2
+X --> A--ok
+X --> B
+A--ok : Task
+B : Task
+A--ok --> B : retry
+B --> A--ok : abort
+note right of A--ok: first`
+	for _, tt := range []struct{ got, id string }{
+		{drawn(t, "mermaid", src, 80), "A-‑ok"},
+		{drawnASCII(t, "mermaid", src, 80), "A- -ok"},
+	} {
+		chart, notes, _ := strings.Cut(tt.got, "\n\n")
+		name := "Task (" + tt.id + ")"
+		want := name + " --> Task (B): retry\nTask (B) --> " + name + ": abort\n\n" + name + ": first"
+		if !strings.Contains(chart, name) || !strings.Contains(chart, "Task (B)") || strings.Contains(chart, "n2[") || notes != want {
+			t.Errorf("the ID must appear as text in the box and notes, got\n%s", tt.got)
+		}
+	}
+}
+
+func TestStateAliasAvoidsExistingCaption(t *testing.T) {
+	const src = `stateDiagram-v2
+X --> A
+X --> B
+A : Task
+B : Task (A)
+C : Task
+A --> B : retry
+B --> A : abort`
+	for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+		got := render(t, "mermaid", src, 80)
+		chart, notes, _ := strings.Cut(got, "\n\n")
+		if !strings.Contains(chart, "Task (A) #2") || strings.Count(chart, "Task (A)") != 2 ||
+			notes != "Task (A) #2 --> Task (A): retry\nTask (A) --> Task (A) #2: abort" {
+			t.Errorf("expected distinct names for all three states, got\n%s", got)
+		}
+	}
+}
+
+func TestPlantUMLLinkNotesToNestedStates(t *testing.T) {
+	const src = `@startuml
+state Active {
+X --> A
+X --> B
+A : Task
+B : Task
+A --> B : retry
+B --> A : abort
+}
+Idle --> A
+note on link: first
+Idle --> B
+note on link: second
+@enduml`
+	for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+		got := render(t, "plantuml", src, 80)
+		if !strings.Contains(got, "Idle --> Task (A): first\nIdle --> Task (B): second\n\nActive\n") ||
+			!strings.HasSuffix(got, "Task (A) --> Task (B): retry\nTask (B) --> Task (A): abort") {
+			t.Errorf("outer notes must use the same names as the nested diagram, got\n%s", got)
+		}
+	}
+}

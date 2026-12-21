@@ -308,56 +308,70 @@ func renderState(src string, width int, g *glyphs) (string, error) {
 // draw draws the diagram for an output width: the title, the top diagram,
 // and a section for every composite state with states inside it.
 func (d *stateDiagram) draw(width int, g *glyphs) (string, error) {
+	// A note in the outer diagram may refer to a state several levels
+	// down. Resolve every region's display names before writing notes.
+	drawings := map[*region]string{}
+	aliases := map[string]string{}
+	regions := slices.Clone(d.root.regions)
+	for i := 0; i < len(regions); i++ {
+		r := regions[i]
+		if r.empty() {
+			continue
+		}
+		for _, s := range r.states {
+			regions = append(regions, s.regions...)
+		}
+		chart := d.flowchart(r, g)
+		fc, err := fitFlowchart(strings.Join(chart.lines, "\n"), width, g)
+		if err != nil {
+			return "", err
+		}
+		drawings[r] = chart.restoreLabels(fc, width, g)
+		maps.Copy(aliases, chart.aliases)
+	}
+
 	var out []string
 	if d.title != "" {
 		out = append(out, d.title, "")
 	}
-	out, err := d.section(out, d.root, width, g, map[string]string{})
-	return strings.Join(out, "\n"), err
+	out = d.section(out, d.root, width, g, aliases, drawings)
+	return strings.Join(out, "\n"), nil
 }
 
 // section appends to out the diagrams of the regions of s with their notes,
 // under the text of s unless s is the root, and then the sections of the
 // composite states inside s.
-func (d *stateDiagram) section(out []string, s *state, width int, g *glyphs, aliases map[string]string) ([]string, error) {
+func (d *stateDiagram) section(out []string, s *state, width int, g *glyphs, aliases map[string]string, drawings map[*region]string) []string {
 	if s != d.root {
 		out = append(out, "")
 		out = append(out, wrapHanging(stateText(s, g, aliases), width)...)
 		out = append(out, "")
 	}
-	var parts [][]string
 	widest := 0
 	for _, r := range s.regions {
-		if r.empty() {
+		widest = max(widest, blockWidth(drawings[r]))
+	}
+	first := true
+	for _, r := range s.regions {
+		fc, ok := drawings[r]
+		if !ok {
 			continue
 		}
-		chart := d.flowchart(r, g)
-		fc, err := fitFlowchart(strings.Join(chart.lines, "\n"), width, g)
-		if err != nil {
-			return nil, err
-		}
-		fc = chart.restoreLabels(fc, width, g)
-		maps.Copy(aliases, chart.aliases)
-		widest = max(widest, blockWidth(fc))
-		parts = append(parts, append(strings.Split(fc, "\n"), d.noteLines(r, width, g, aliases)...))
-	}
-	for i, p := range parts {
-		if i > 0 {
+		if !first {
 			out = append(out, "", strings.Repeat(g.region, widest), "")
 		}
-		out = append(out, p...)
+		first = false
+		out = append(out, strings.Split(fc, "\n")...)
+		out = append(out, d.noteLines(r, width, g, aliases)...)
 	}
 	for _, r := range s.regions {
 		for _, c := range r.states {
 			if c.hasInside() {
-				var err error
-				if out, err = d.section(out, c, width, g, aliases); err != nil {
-					return nil, err
-				}
+				out = d.section(out, c, width, g, aliases, drawings)
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // empty reports whether a region has nothing to draw.

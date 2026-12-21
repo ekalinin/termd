@@ -268,6 +268,60 @@ X --> B
 end`,
 			[]string{"end", "retry"}, "",
 		},
+		{
+			"hexagon captions",
+			`flowchart TD
+X --> A & B
+A -->|ok| B
+B -->|error| A
+A{{Task}}
+B{{Task}}`,
+			[]string{"Task (A)", "Task (B)"}, "Task (A) --> Task (B): ok\nTask (B) --> Task (A): error",
+		},
+		{
+			"cylinder and asymmetric captions",
+			`flowchart TD
+X --> A & B
+A[(Data)] -->|ok| B>Task]
+B -->|error| A`,
+			[]string{"Data", "Task"}, "Data --> Task: ok\nTask --> Data: error",
+		},
+		{
+			"quoted state descriptions",
+			`stateDiagram-v2
+X --> A
+X --> B
+A --> B : ok
+B --> A : error
+A : show "OK"
+B : show "OK"`,
+			[]string{`show "OK" (A)`, `show "OK" (B)`}, `show "OK" (A) --> show "OK" (B): ok
+show "OK" (B) --> show "OK" (A): error`,
+		},
+		{
+			"state notes use the original IDs",
+			`stateDiagram-v2
+Loading --> Ready
+Loading --> Failed
+Ready --> Failed : retry
+Failed --> Ready : abort
+Ready : Task
+Failed : Task
+note right of Ready: first`,
+			[]string{"Task (Ready)", "Task (Failed)"}, `Task (Ready) --> Task (Failed): retry
+Task (Failed) --> Task (Ready): abort
+
+Task (Ready): first`,
+		},
+		{
+			"arrow next to a boxed target",
+			`flowchart TD
+X-->A[Done]
+X-->B[Error]
+A-->|ok|B
+B-->|error|A`,
+			[]string{"Done", "Error"}, "Done --> Error: ok\nError --> Done: error",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -338,6 +392,50 @@ B -->|save| C`
 		if !strings.Contains(chart, "quit") || !strings.Contains(chart, "save") ||
 			notes != "Task (A) --> Task (B): retry\nTask (B) --> Task (A): abort" {
 			t.Errorf("expected separate quit and save labels and only A/B notes, got\n%s", got)
+		}
+	}
+}
+
+func TestFlowchartKeepsCaptionBreaks(t *testing.T) {
+	const src = `flowchart TD
+X --> A & B
+A -->|ok| B
+B -->|error| A
+A["Try<br/>again"]
+B["Try<br/>again"]`
+	for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+		got := render(t, "mermaid", src, 80)
+		chart, notes, _ := strings.Cut(got, "\n\n")
+		if strings.Count(chart, "Try") != 2 || strings.Contains(chart, "Try again") ||
+			!strings.Contains(chart, "again (A)") || !strings.Contains(chart, "again (B)") ||
+			notes != "Try again (A) --> Try again (B): ok\nTry again (B) --> Try again (A): error" {
+			t.Errorf("want two-line boxes and single-line names in notes, got\n%s", got)
+		}
+	}
+}
+
+func TestPlantUMLStateNoteNames(t *testing.T) {
+	const src = `@startuml
+state Loading
+Loading --> Ready
+Loading --> Failed
+Ready --> Failed : retry
+note on link: fallback
+Failed --> Ready : abort
+Ready : Task
+Failed : Task
+note right of Ready: first
+@enduml`
+	const notes = `Task (Ready) --> Task (Failed): retry
+Task (Failed) --> Task (Ready): abort
+
+Task (Ready) --> Task (Failed): fallback
+Task (Ready): first`
+	for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+		got := render(t, "plantuml", src, 80)
+		chart, labels, _ := strings.Cut(got, "\n\n")
+		if !strings.Contains(chart, "Task (Ready)") || !strings.Contains(chart, "Task (Failed)") || labels != notes {
+			t.Errorf("inconsistent state names in boxes, transitions and notes:\n%s", got)
 		}
 	}
 }

@@ -78,6 +78,14 @@ termd SHALL render flowchart directions (`TD`, `TB`, `BT`, `LR`, `RL`), subgraph
 - **WHEN** the drawing already shows both directions and their labels on separate paths
 - **THEN** the labels and the spacing of the surrounding arrows stay unchanged
 
+#### Scenario: Repeated label in a subgraph
+- **WHEN** a subgraph title and an overlapping transition both read `pass`
+- **THEN** the title remains visible and the notes identify the transition labelled `pass` by its endpoints
+
+#### Scenario: Matching state descriptions
+- **WHEN** states `Ready` and `Failed` share a description and their opposite transitions need notes
+- **THEN** the boxes, transition notes and state notes distinguish the states by their original IDs and the boxes retain the description's line breaks
+
 #### Scenario: Grouped targets
 - **WHEN** a link labelled `retry` connects A to both B and C and the label on the path to B overlaps that of the return link
 - **THEN** the notes identify the transitions between A and B and the arrow from A to C keeps its `retry` label
@@ -106,6 +114,14 @@ termd SHALL try to fit a flowchart, and every diagram of a state diagram, within
 #### Scenario: Flowchart compacted to fit
 - **WHEN** a flowchart is slightly wider than the output width with default spacing but fits with compact spacing
 - **THEN** it is rendered with compact spacing within the output width
+
+#### Scenario: Vertical flowchart with a failing compact layout
+- **WHEN** a vertical flowchart renders at normal spacing but the renderer fails while compacting it
+- **THEN** termd displays the drawing at normal spacing
+
+#### Scenario: Preserving labels during a redraw
+- **WHEN** adding IDs to boxes would overwrite a readable label on a different edge
+- **THEN** termd keeps the other label readable, allowing IDs on separate lines and a wider drawing if needed
 
 #### Scenario: Horizontal flowchart re-laid out
 - **WHEN** a `flowchart LR` does not fit the output width even with compact spacing

@@ -638,6 +638,22 @@ func TestPanicBecomesFallback(t *testing.T) {
 	}
 }
 
+func TestFailedRedrawKeepsOriginalDiagram(t *testing.T) {
+	const src = "flowchart TD\nX --> A[Task] & B[Task]\nA -->|retry| B\nB -->|abort| A"
+	orig := renderDiagram
+	defer func() { renderDiagram = orig }()
+	renderDiagram = func(input string, cfg *mdiagram.Config) (string, mrender.WidthStatus, error) {
+		if strings.Contains(input, "(A)") {
+			panic("redraw failed")
+		}
+		return orig(input, cfg)
+	}
+	got := drawn(t, "mermaid", src, 80)
+	if strings.Count(got, "Task") != 2 || !strings.Contains(got, "abort") || strings.Contains(got, "(A)") {
+		t.Errorf("want original drawing without references to missing IDs, got\n%s", got)
+	}
+}
+
 func width(res Result) int {
 	w := 0
 	for _, l := range res.Lines {

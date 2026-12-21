@@ -6,20 +6,32 @@ import (
 	"strings"
 )
 
-// Only handle standalone node declarations and single links. A quoted
-// caption ends at its own closing quote, even in a chain of boxed nodes.
+// Limit each declaration to a single node. In particular a quoted
+// caption must not consume the arrow and the next node in a chain.
 const (
-	flowNode    = `[\p{L}\p{N}_.-]+(?:\[(?:"(?:[^"\\]|\\.)*"|[^\]"]*)\]|\([^)]*\)|\{[^}]*\})?(?::::[\w-]+)?`
-	flowTargets = flowNode + `(?:\s+&\s+` + flowNode + `)*`
-	flowArrow   = `(?:-->|-\.->|==>)`
+	flowID    = `[\p{L}\p{N}_.-]+`
+	flowShape = `(?:\[(?:"(?:[^"\\]|\\.)*"|[^\]]*)\]|\([^)]*\)|\{\{[^}]*\}\}|\{[^}]*\})`
+	// The > of an asymmetric box cannot be the tip of an arrow in A-->B[Text].
+	flowAsym        = `[\p{L}\p{N}_.-]*[\p{L}\p{N}_.]>[^\]]*\]`
+	flowNodePattern = `(?:` + flowAsym + `|` + flowID + flowShape + `?)(?::::[\w-]+)?`
+	flowTargets     = flowNodePattern + `(?:\s+&\s+` + flowNodePattern + `)*`
+	flowArrow       = `(?:-->|-\.->|==>)`
 )
 
 var (
-	flowNodeRE  = regexp.MustCompile(flowNode)
+	flowNodeRE  = regexp.MustCompile(flowNodePattern)
 	flowArrowRE = regexp.MustCompile(flowArrow)
-	flowLineRE  = regexp.MustCompile(`^(` + flowNode +
+	flowLineRE  = regexp.MustCompile(`^(` + flowNodePattern +
 		`)(?:\s*(` + flowArrow + `)\s*(?:\|(.+?)\|)?\s*(` + flowTargets + `))?\s*;?\s*(?:%%.*)?$`)
 )
+
+// id is the user's identifier, even when a state uses a generated
+// flowchart key. Keep line breaks in the caption until writing a note.
+type flowNode struct{ id, caption string }
+
+func (n flowNode) text() string {
+	return strings.Join(strings.Fields(brRE.ReplaceAllString(strings.ReplaceAll(n.caption, `\n`, " "), " ")), " ")
+}
 
 type flowEdge struct{ from, to string }
 
@@ -36,16 +48,22 @@ type flowLabel struct {
 // siblings. The first drawing still uses the original source.
 type flowchart struct {
 	lines    []string
-	names    map[string]string
+	nodes    map[string]flowNode
+	aliases  map[string]string
 	labels   []flowLabel
 	incoming map[string]map[string]bool
 }
 
 func newFlowchart() *flowchart {
-	return &flowchart{names: map[string]string{}, incoming: map[string]map[string]bool{}}
+	return &flowchart{
+		nodes:    map[string]flowNode{},
+		aliases:  map[string]string{},
+		incoming: map[string]map[string]bool{},
+	}
 }
 
-func (c *flowchart) link(from, to, left, arrow, label, right string) {
+func (c *flowchart) link(edge flowEdge, left, arrow, label, right string) {
+	from, to := edge.from, edge.to
 	if from != to {
 		if c.incoming[to] == nil {
 			c.incoming[to] = map[string]bool{}
@@ -58,10 +76,35 @@ func (c *flowchart) link(from, to, left, arrow, label, right string) {
 	// mermaid-ascii reserves space using the byte length of the label.
 	prefix, suffix := left+" "+arrow+"|", "| "+right
 	c.labels = append(c.labels, flowLabel{
-		edge: flowEdge{from, to}, line: len(c.lines), text: label,
+		edge: edge, line: len(c.lines), text: label,
 		blank: prefix + strings.Repeat(" ", len(label)) + suffix,
 	})
 	c.lines = append(c.lines, prefix+label+suffix)
+}
+
+// nodeID records explicit captions as the renderer does. The two
+// double delimiters it recognises are [(...)] and {{...}}.
+func (c *flowchart) nodeID(token string) string {
+	i := strings.IndexAny(token, "[({>")
+	if i < 0 {
+		id, _, _ := strings.Cut(token, ":::")
+		if _, ok := c.nodes[id]; !ok {
+			c.nodes[id] = flowNode{id, id}
+		}
+		return id
+	}
+	id := token[:i]
+	shape := token[i : strings.LastIndexAny(token, "])}")+1]
+	n := 1
+	if strings.HasPrefix(shape, "{{") && strings.HasSuffix(shape, "}}") || strings.HasPrefix(shape, "[(") && strings.HasSuffix(shape, ")]") {
+		n = 2
+	}
+	caption := strings.TrimSpace(shape[n : len(shape)-n])
+	if len(caption) >= 2 && caption[0] == '"' && caption[len(caption)-1] == '"' {
+		caption = caption[1 : len(caption)-1]
+	}
+	c.nodes[id] = flowNode{id, caption}
+	return id
 }
 
 func renderFlowchart(src string, width int, g *glyphs) (string, error) {
@@ -70,17 +113,6 @@ func renderFlowchart(src string, width int, g *glyphs) (string, error) {
 		return out, err
 	}
 	c := newFlowchart()
-	nodeID := func(node string) string {
-		id, _, _ := strings.Cut(node, ":::")
-		if i := strings.IndexAny(node, "[({"); i >= 0 {
-			id = node[:i]
-			name := strings.TrimSpace(node[i+1 : strings.LastIndexAny(node, "])}")])
-			c.names[id] = strings.Trim(name, `"`)
-		} else if _, ok := c.names[id]; !ok {
-			c.names[id] = id
-		}
-		return id
-	}
 	lines := strings.Split(src, "\n")
 	header := headerLine(lines)
 	c.lines = lines[: header+1 : header+1]
@@ -93,9 +125,9 @@ func renderFlowchart(src string, width int, g *glyphs) (string, error) {
 			c.lines = append(c.lines, line)
 			continue
 		}
-		from := nodeID(m[1])
+		from := c.nodeID(m[1])
 		for _, target := range flowNodeRE.FindAllString(m[4], -1) {
-			c.link(from, nodeID(target), m[1], m[2], m[3], target)
+			c.link(flowEdge{from, c.nodeID(target)}, m[1], m[2], m[3], target)
 		}
 		if m[3] == "" {
 			c.lines = append(c.lines, line)
@@ -129,7 +161,12 @@ func (c *flowchart) visible(l flowLabel, src, out string, width int, g *glyphs) 
 	return err != nil || count(without) < n
 }
 
+// restoreLabels only considers opposite transitions between branches
+// on the first drawing. A redraw must keep all other edges readable.
 func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
+	if len(c.labels) == 0 {
+		return out
+	}
 	move := map[flowEdge]bool{}
 	src := strings.Join(c.lines, "\n")
 	for _, l := range c.labels {
@@ -156,13 +193,18 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 		src = strings.Join(c.lines, "\n")
 		next, err := fitFlowchart(src, layoutWidth, g)
 		if err != nil {
-			// Keep the last working drawing if the library cannot reflow it.
-			return out + "\n\n" + strings.Join(notes, "\n")
+			if layoutWidth > 0 {
+				layoutWidth = 0
+				continue
+			}
+			// A failed redraw must not replace the original with source
+			// or attach notes that refer to IDs absent from the boxes.
+			clear(c.aliases)
+			return out
 		}
-		out = next
 		retry := false
 		for _, l := range c.labels {
-			if move[l.edge] || c.visible(l, src, out, layoutWidth, g) {
+			if move[l.edge] || c.visible(l, src, next, layoutWidth, g) {
 				continue
 			}
 			retry = true
@@ -173,32 +215,32 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 			move[l.edge], move[l.edge.reverse()] = true, true
 		}
 		if !retry {
-			return out + "\n\n" + strings.Join(notes, "\n")
+			return next + "\n\n" + strings.Join(notes, "\n")
 		}
 	}
 }
 
 func (c *flowchart) moveLabels(move map[flowEdge]bool, width int, splitID bool) []string {
 	uses := map[string]int{}
-	for _, name := range c.names {
-		uses[name]++
+	for _, node := range c.nodes {
+		uses[node.text()]++
 	}
 	sep := " "
 	if splitID {
 		sep = "<br>"
 	}
-	names := map[string]string{}
-	name := func(id string) string {
-		if n, ok := names[id]; ok {
-			return n
+	clear(c.aliases)
+	name := func(key string) string {
+		node := c.nodes[key]
+		if name, ok := c.aliases[node.id]; ok {
+			return name
 		}
-		n := c.names[id]
-		if uses[n] > 1 {
-			n += sep + "(" + id + ")"
-			c.lines = append(c.lines, fmt.Sprintf(`%s["%s"]`, id, n))
+		if uses[node.text()] > 1 && node.id != "" {
+			node.caption += sep + "(" + node.id + ")"
+			c.lines = append(c.lines, fmt.Sprintf(`%s["%s"]`, key, node.caption))
+			c.aliases[node.id] = node.text()
 		}
-		names[id] = brRE.ReplaceAllString(n, " ")
-		return names[id]
+		return node.text()
 	}
 	var notes []string
 	for _, l := range c.labels {

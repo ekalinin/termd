@@ -22,10 +22,10 @@ func htmlTokens(s string) []html.Token {
 		used += len(z.Raw())
 		t := z.Token()
 		if t.Type == html.TextToken {
-			t.Data = strings.Map(controlPicture, t.Data)
+			t.Data = strings.Map(text.ControlPicture, t.Data)
 		}
 		for i := range t.Attr {
-			t.Attr[i].Val = strings.Map(controlPicture, t.Attr[i].Val)
+			t.Attr[i].Val = strings.Map(text.ControlPicture, t.Attr[i].Val)
 		}
 		toks = append(toks, t)
 	}

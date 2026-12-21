@@ -1249,6 +1249,9 @@ func TestDecodedControlCharacters(t *testing.T) {
 		want string
 	}{
 		{"character references", "&#27;[31m red &#7; &#13; &#x9b;\n", "␛[31m red ␇ ␍ �\n"},
+		{"DEL in a paragraph", "A&#127;B\n", "A␡B\n"},
+		{"DEL in HTML", "<div>A&#127;B</div>\n", "A␡B\n"},
+		{"DEL in frontmatter", "---\ntitle: \"A\\u007fB\"\n---\n", "title │ A␡B\n"},
 		{"image alt", "![&#27;](x.png)\n", "[image: ␛] (x.png)\n"},
 		{"table cell", "| Key | Value |\n|---|---|\n| &#27; | x |\n", "Key │ Value\n────┼──────\n␛   │ x\n"},
 		{"yaml escapes", "---\n" +
@@ -1268,6 +1271,22 @@ func TestDecodedControlCharacters(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDiagramTitleControlCharacters(t *testing.T) {
+	for _, body := range []string{
+		"mindmap\n  Root",
+		"stateDiagram-v2\n  A --> B",
+		"gantt\n  Task :2026-01-01, 1d",
+	} {
+		src := "```mermaid\n---\ntitle: \"A\\u007fB\\e\\u009b\"\n---\n" + body + "\n```\n"
+		for _, opts := range []Options{plain(80), {Width: 80, ASCII: true}} {
+			got := renderLines(src, opts)[0]
+			if got != "A␡B␛�" || text.Width(got) != 5 {
+				t.Errorf("%q (ASCII %v): title %q, width %d", body, opts.ASCII, got, text.Width(got))
+			}
+		}
 	}
 }
 

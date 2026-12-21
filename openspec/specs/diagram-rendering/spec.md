@@ -84,6 +84,10 @@ termd SHALL print the `title` from a diagram's frontmatter above the rendered di
 - **WHEN** a mermaid block has frontmatter `title: Login flow`
 - **THEN** `Login flow` is printed above the diagram
 
+#### Scenario: Control characters decoded from a YAML title
+- **WHEN** a mindmap, state diagram or gantt chart has frontmatter `title: "A\u007fB"`
+- **THEN** the title is `A␡B`, three columns wide, also in ASCII mode
+
 #### Scenario: Gantt title line
 - **WHEN** a `gantt` block has frontmatter `title: Old` and the line `title Plan`
 - **THEN** `Plan` is printed above the chart, and `Old` is not printed

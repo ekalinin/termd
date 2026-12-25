@@ -10,24 +10,26 @@ import (
 	mdiagram "github.com/AlexanderGrooff/mermaid-ascii/pkg/diagram"
 )
 
-// Limit each declaration to a single node. In particular a quoted
-// caption must not consume the arrow and the next node in a chain.
+// Stop at the first complete link operator, even without surrounding
+// spaces (A--xB). Only unquoted delimiters can close a shape.
 const (
-	flowID    = `[\p{L}\p{N}_.-]+`
-	flowShape = `(?:\[(?:"(?:[^"\\]|\\.)*"|[^\]]*)\]|\([^)]*\)|\{\{[^}]*\}\}|\{[^}]*\})`
-	// The > of an asymmetric box cannot be the tip of an arrow in A-->B[Text].
-	flowAsym        = `[\p{L}\p{N}_.-]*[\p{L}\p{N}_.]>[^\]]*\]`
-	flowNodePattern = `(?:` + flowAsym + `|` + flowID + flowShape + `?)(?::::[\w-]+)?;?`
-	flowTargets     = flowNodePattern + `(?:\s+&\s+` + flowNodePattern + `)*`
-	flowArrow       = `(?:-->|-\.->|==>)`
+	flowID     = `[\p{L}\p{N}_.-]+?`
+	flowQuoted = `"(?:[^"\\]|\\.)*"`
+	flowShape  = `(?:(?:\[|>)(?:` + flowQuoted + `|[^\]])*\]` +
+		`|\((?:` + flowQuoted + `|[^)])*\)` +
+		`|\{\{(?:` + flowQuoted + `|[^}])*\}\}` +
+		`|\{(?:` + flowQuoted + `|[^}])*\})`
+	flowClass       = `\s*:::\s*[\w.-]+?`
+	flowNodePattern = flowID + `(?:\s*` + flowShape + `)?(?:` + flowClass + `)?;?`
+	flowArrow       = `<-->|-->|-\.->|==>|---|--o|--x`
 )
 
 var (
-	flowNodeRE  = regexp.MustCompile(flowNodePattern)
-	flowClassRE = regexp.MustCompile(`:::[\w-]+;?$`)
-	// Match a label and a whole group before consuming the next arrow.
-	flowPartRE = regexp.MustCompile(`(?s)^\s*(?:\|(.+?)\|\s*)?(` + flowTargets +
-		`)\s*(?:(` + flowArrow + `)|%%.*$|$)`)
+	flowClassRE = regexp.MustCompile(flowClass + `;?$`)
+	// Match a label and one node, then either extend the group or begin
+	// the next link. Arrow text in a pipe-delimited label stays intact.
+	flowPartRE = regexp.MustCompile(`(?s)^\s*(?:\|(.+?)\|\s*)?(` + flowNodePattern +
+		`)(?:\s+(&)\s+|\s*(?:(` + flowArrow + `)|%%.*$|$))`)
 )
 
 // id is the user's identifier, even when a state uses a generated
@@ -62,26 +64,26 @@ type flowchart struct {
 	noteNodes []string
 	aliases   map[string]string
 	labels    []flowLabel
-	incoming  map[string]map[string]bool
+	arrows    map[flowEdge]bool
 }
 
 func newFlowchart() *flowchart {
 	return &flowchart{
-		nodes:    map[string]flowNode{},
-		aliases:  map[string]string{},
-		incoming: map[string]map[string]bool{},
+		nodes:   map[string]flowNode{},
+		aliases: map[string]string{},
+		arrows:  map[flowEdge]bool{},
 	}
 }
 
 func (c *flowchart) link(edge flowEdge, label string, start int) {
 	if edge.from != edge.to {
-		if c.incoming[edge.to] == nil {
-			c.incoming[edge.to] = map[string]bool{}
-		}
-		c.incoming[edge.to][edge.from] = true
+		c.arrows[edge] = true
 	}
-	if label != "" {
-		c.labels = append(c.labels, flowLabel{edge, len(c.lines) - 1, start, label})
+	// Keep the padding in the source for layout. Only the text inside
+	// it must survive trimming at the right margin of the drawing.
+	if text := strings.TrimSpace(label); text != "" {
+		start += strings.Index(label, text)
+		c.labels = append(c.labels, flowLabel{edge, len(c.lines) - 1, start, text})
 	}
 }
 
@@ -96,7 +98,7 @@ func (c *flowchart) nodeID(token string) string {
 		}
 		return token
 	}
-	id := token[:i]
+	id := strings.TrimSpace(token[:i])
 	shape := token[i : strings.LastIndexAny(token, "])}")+1]
 	n := 1
 	if strings.HasPrefix(shape, "{{") && strings.HasSuffix(shape, "}}") || strings.HasPrefix(shape, "[(") && strings.HasSuffix(shape, ")]") {
@@ -122,7 +124,11 @@ func renderFlowchart(src string, width int, g *glyphs) (string, error) {
 	c.titles = append(c.titles, title)
 	c.lines = lines[: header+1 : header+1]
 	for _, line := range flowLines(strings.Join(lines[header+1:], "\n")) {
-		c.addLine(line)
+		if !c.addLine(line) {
+			// An unrecognised declaration can override an earlier
+			// caption. Never redeclare nodes from an incomplete model.
+			return out, nil
+		}
 	}
 	return c.restoreLabels(out, width, g), nil
 }
@@ -172,43 +178,56 @@ type flowPart struct {
 
 func flowParts(line string) []flowPart {
 	var parts []flowPart
+	var part flowPart
 	for start := 0; ; {
 		m := flowPartRE.FindStringSubmatchIndex(line[start:])
-		if m == nil || start == 0 && m[2] >= 0 {
+		if m == nil {
 			return nil
 		}
-		part := flowPart{nodes: flowNodeRE.FindAllString(line[start+m[4]:start+m[5]], -1)}
 		if m[2] >= 0 {
+			if start == 0 || len(part.nodes) != 0 {
+				return nil
+			}
 			part.start = start + m[2]
 			part.label = line[part.start : start+m[3]]
 		}
+		part.nodes = append(part.nodes, line[start+m[4]:start+m[5]])
 		if m[6] < 0 {
-			return append(parts, part)
+			if m[8] < 0 {
+				return append(parts, part)
+			}
+			part.arrow = line[start+m[8] : start+m[9]]
+			parts = append(parts, part)
+			part = flowPart{}
 		}
-		part.arrow = line[start+m[6] : start+m[7]]
-		parts = append(parts, part)
 		start += m[1]
 	}
 }
 
-func (c *flowchart) addLine(line string) {
-	if title, ok := strings.CutPrefix(strings.TrimSpace(line), "subgraph "); ok {
+func (c *flowchart) addLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if title, ok := strings.CutPrefix(trimmed, "subgraph "); ok {
 		title, _, _ = strings.Cut(title, "%%")
 		title = strings.TrimSpace(title)
 		if _, caption, ok := strings.Cut(title, "["); ok && strings.HasSuffix(caption, "]") {
 			title = strings.Trim(strings.TrimSpace(strings.TrimSuffix(caption, "]")), "\"")
 		}
 		c.titles = append(c.titles, title)
+		c.lines = append(c.lines, line)
+		return true
 	}
 	parts := flowParts(line)
 	if len(parts) < 2 {
 		c.lines = append(c.lines, line)
-		if len(parts) == 1 && parts[0].nodes[0] != "end" {
+		if len(parts) == 0 {
+			return strings.HasPrefix(trimmed, "%%") || hasKeyword(trimmed, "classDef") || !strings.ContainsAny(line, "[]({")
+		}
+		if parts[0].nodes[0] != "end" {
 			for _, node := range parts[0].nodes {
 				c.nodeID(node)
 			}
 		}
-		return
+		return true
 	}
 	// A shared label may need to move on just one branch. Give each
 	// such edge its own slot in the redraw, retaining the spelling of
@@ -236,10 +255,20 @@ func (c *flowchart) addLine(line string) {
 					}
 					c.lines = append(c.lines, prefix+" "+b)
 				}
-				c.link(flowEdge{from, c.nodeID(b)}, right.label, start)
+				edge := flowEdge{from, c.nodeID(b)}
+				// Open links, circles and crosses declare nodes but have
+				// no directional arrowhead. A bidirectional link has two.
+				switch left.arrow {
+				case "-->", "-.->", "==>":
+					c.link(edge, right.label, start)
+				case "<-->":
+					c.link(edge, "", 0)
+					c.link(edge.reverse(), "", 0)
+				}
 			}
 		}
 	}
+	return true
 }
 
 // A space in a label leaves the stroke underneath visible. Each space
@@ -260,7 +289,7 @@ func countLabel(drawing, label string, ascii bool) int {
 
 // Count only text that can appear in the drawing. Comments, internal
 // IDs and class names must never trigger another layout. For the first
-// drawing we only need to inspect opposite links between branches.
+// drawing we only need to inspect edges with a reverse arrow.
 func (c *flowchart) missingLabels(out string, width int, g *glyphs, moved map[flowEdge]bool) map[flowEdge]bool {
 	captions := slices.Clone(c.titles)
 	for _, node := range c.nodes {
@@ -277,7 +306,7 @@ func (c *flowchart) missingLabels(out string, width int, g *glyphs, moved map[fl
 			continue
 		}
 		captions = append(captions, l.text)
-		if moved == nil && (!c.incoming[e.from][e.to] || len(c.incoming[e.from]) < 2 || len(c.incoming[e.to]) < 2) {
+		if moved == nil && !c.arrows[e.reverse()] {
 			continue
 		}
 		groups[l.text] = append(groups[l.text], l)
@@ -286,13 +315,12 @@ func (c *flowchart) missingLabels(out string, width int, g *glyphs, moved map[fl
 	missing := map[flowEdge]bool{}
 	// A label made entirely of drawing characters can match a box
 	// or line even when the renderer overwrote the whole label.
-	glyphs := " ┌┐└┘│─┤├┬┴┼┆┄┃━◄►▲▼"
+	glyphs := " ┌┐└┘│─┤├┬┴┼┆┄┃━◄►▲▼✕●"
 	if g.ascii {
-		glyphs = " +-=:I|<>^v"
+		glyphs = " +-=:I|<>^vxo"
 	}
-	var ambiguous []flowLabel
-	for _, label := range slices.Sorted(maps.Keys(groups)) {
-		group := groups[label]
+	probe := map[flowEdge]bool{}
+	for label, group := range groups {
 		got := countLabel(out, label, g.ascii)
 		switch {
 		case got == 0:
@@ -300,7 +328,17 @@ func (c *flowchart) missingLabels(out string, width int, g *glyphs, moved map[fl
 				missing[l.edge] = true
 			}
 		case strings.Trim(label, glyphs) == "" || got < countLabel(expected, label, g.ascii):
-			ambiguous = append(ambiguous, group...)
+			// A short label can overwrite the exact same letters of
+			// its reverse (lock inside unlocked). Probe both together.
+			for _, l := range group {
+				probe[l.edge], probe[l.edge.reverse()] = true, true
+			}
+		}
+	}
+	var ambiguous []flowLabel
+	for _, l := range c.labels {
+		if probe[l.edge] && !missing[l.edge] && !missing[l.edge.reverse()] {
+			ambiguous = append(ambiguous, l)
 		}
 	}
 	c.checkAmbiguous(ambiguous, out, width, g, missing)
@@ -389,17 +427,11 @@ func (c *flowchart) keepsArrowheads(before, after string, width int, g *glyphs) 
 	}
 	// Both drawings may already be compact. Try normal spacing once
 	// if even the original was missing a head.
-	expected := 0
-	if width > 0 {
-		for _, sources := range c.incoming {
-			expected += len(sources)
-		}
-	}
-	return total >= expected
+	return width <= 0 || total >= len(c.arrows)
 }
 
-// restoreLabels only considers opposite transitions between branches
-// on the first drawing. A redraw must keep all other edges readable.
+// Only opposite transitions can trigger a redraw. The redraw must
+// keep all other edges readable.
 func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 	if len(c.labels) == 0 && len(c.noteNodes) == 0 {
 		return out

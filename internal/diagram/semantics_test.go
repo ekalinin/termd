@@ -75,6 +75,17 @@ func TestOppositeTransitions(t *testing.T) {
 		}
 	})
 
+	t.Run("single incoming path after compact layout failure", func(t *testing.T) {
+		const src = "stateDiagram-v2\ndirection LR\nRunning --> Done\nPaused --> Paused\nPaused --> Running : resume\nRunning --> Paused : pause"
+		for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+			got := render(t, "mermaid", src, 20)
+			chart, notes, _ := strings.Cut(got, "\n\n")
+			if !strings.Contains(chart, "Done") || strings.Join(strings.Fields(notes), " ") != "Paused --> Running: resume Running --> Paused: pause" {
+				t.Errorf("missing opposite transitions in narrow diagram:\n%s", got)
+			}
+		}
+	})
+
 	t.Run("compact spacing", func(t *testing.T) {
 		const src = "graph TD\nX --> D[\"All done\"]\nX --> E{Error}\nD-->|keep|E\nE-->|drop|D"
 		got := drawn(t, "mermaid", src, 22)
@@ -228,6 +239,21 @@ X --> A & B
 A -->|ok| B
 B -->|okgo| A`,
 			[]string{"A", "B"}, "A --> B: ok\nB --> A: okgo",
+		},
+		{
+			"short label overwrites identical part of long label",
+			"flowchart TD\nX --> A & B\nA -->|unlocked| B\nB -->|lock| A",
+			[]string{"A", "B"}, "A --> B: unlocked\nB --> A: lock",
+		},
+		{
+			"same substring on separate paths",
+			"flowchart TD\nA -->|unlocked| B\nB -->|lock| A\nX --> A & B",
+			[]string{"unlocked    lock"}, "",
+		},
+		{
+			"padded label on a neighbouring path",
+			"flowchart TD\nX --> A & B\nA -->|retry| B\nB -->|abort| A\nA -->| save | C",
+			[]string{"save", "C"}, "A --> B: retry\nB --> A: abort",
 		},
 		{
 			"overlap with identical names",
@@ -528,10 +554,33 @@ B -->|abort| A
 			t.Errorf("lost a chain label during redraw:\n%s", got)
 		}
 
-		got = render(t, "mermaid", branch+"A[First] --> C --> D", 80)
-		chart, notes, _ = strings.Cut(got, "\n\n")
-		if !strings.Contains(chart, "First") || notes != "First --> Task: retry\nTask --> First: abort" {
-			t.Errorf("lost the caption from the chain:\n%s", got)
+		for _, tt := range []struct{ line, caption string }{
+			{"A[First] --> C --> D", "First"},
+			{"A[Success] --- C", "Success"},
+			{"A [Success] ::: final", "Success"},
+			{"A[Success]:::final---C", "Success"},
+			{`A[Size 12"]`, `Size 12"`},
+			{"C--xA[Success]", "Success"},
+			{"C--oA[Success]", "Success"},
+			{"A[Success] <--> C", "Success"},
+			{`A("Success (fast)")`, "Success (fast)"},
+			{`A{{"Success } now"}}`, "Success } now"},
+			{`A[("Success ] now")]`, "Success ] now"},
+			{`A>"Success ] now"]`, "Success ] now"},
+		} {
+			got = render(t, "mermaid", branch+tt.line, 80)
+			chart, notes, _ = strings.Cut(got, "\n\n")
+			want := tt.caption + " --> Task: retry\nTask --> " + tt.caption + ": abort"
+			if strings.Count(chart, tt.caption) != 1 || strings.Count(chart, "Task") != 1 || notes != want {
+				t.Errorf("lost the last caption from %q:\n%s", tt.line, got)
+			}
+		}
+
+		// If the line is outside our supported syntax the original
+		// drawing is still authoritative about the final caption.
+		got = render(t, "mermaid", branch+"A[Success] --- C with spaces", 80)
+		if !strings.Contains(got, "Success") || !strings.Contains(got, "C with spaces") || strings.Contains(got, "Task (A)") {
+			t.Errorf("overwrote a caption on a partially parsed line:\n%s", got)
 		}
 
 		src := strings.ReplaceAll(branch, "[Task]", "") + "C -->|save| D;\nE --> D;"
@@ -691,6 +740,26 @@ func TestPlantUMLNamesAcrossRegions(t *testing.T) {
 			notes := "Idle --> " + tt.first + ": first\nIdle --> " + tt.second + ": second"
 			if !strings.Contains(got, notes) || !strings.Contains(got, tt.first+" ") || !strings.Contains(got, tt.second+" ") {
 				t.Errorf("expected distinct names in both boxes and notes:\n%s", got)
+			}
+		}
+	}
+}
+
+func TestFlowchartLabelsMatchingLinkEnds(t *testing.T) {
+	for _, tt := range []struct{ op, unicode, ascii string }{
+		{"--x", "✕", "x"},
+		{"--o", "●", "o"},
+	} {
+		for _, ascii := range []bool{false, true} {
+			render, label := drawn, tt.unicode
+			if ascii {
+				render, label = drawnASCII, tt.ascii
+			}
+			src := "flowchart TD\nX --> A & B\nA -->|" + label + "| B\nB -->|abort| A\nA " + tt.op + " C"
+			got := render(t, "mermaid", src, 80)
+			chart, notes, _ := strings.Cut(got, "\n\n")
+			if strings.Count(chart, label) != 1 || notes != "A --> B: "+label+"\nB --> A: abort" {
+				t.Errorf("link end %s mistaken for label:\n%s", tt.op, got)
 			}
 		}
 	}

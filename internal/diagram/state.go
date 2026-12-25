@@ -310,9 +310,13 @@ func renderState(src string, width int, g *glyphs) (string, error) {
 func (d *stateDiagram) draw(width int, g *glyphs) (string, error) {
 	// A note in the outer diagram may refer to a state several levels
 	// down. Resolve every region's display names before writing notes.
-	nodes := make(map[string]flowNode, len(d.ids))
-	for id, s := range d.ids {
-		nodes[id] = stateNode(s, g)
+	regions := slices.Clone(d.root.regions)
+	nodes := make([]flowNode, 0, len(d.ids))
+	for i := 0; i < len(regions); i++ {
+		for _, s := range regions[i].nodes() {
+			nodes = append(nodes, stateNode(s, g))
+			regions = append(regions, s.regions...)
+		}
 	}
 	suffixes := distinctSuffixes(nodes, g)
 	referenced := map[string]bool{}
@@ -326,14 +330,9 @@ func (d *stateDiagram) draw(width int, g *glyphs) (string, error) {
 	}
 	drawings := map[*region]string{}
 	aliases := map[string]string{}
-	regions := slices.Clone(d.root.regions)
-	for i := 0; i < len(regions); i++ {
-		r := regions[i]
+	for _, r := range regions {
 		if r.empty() {
 			continue
-		}
-		for _, s := range r.states {
-			regions = append(regions, s.regions...)
 		}
 		chart := d.flowchart(r, g)
 		chart.suffixes = suffixes
@@ -394,6 +393,20 @@ func (d *stateDiagram) section(out []string, s *state, width int, g *glyphs, ali
 		}
 	}
 	return out
+}
+
+// nodes returns every box in drawing order. Anonymous [*] states
+// have no entry in d.ids but still reserve their displayed symbols.
+func (r *region) nodes() []*state {
+	nodes := make([]*state, 0, len(r.states)+2)
+	if r.start != nil {
+		nodes = append(nodes, r.start)
+	}
+	nodes = append(nodes, r.states...)
+	if r.end != nil {
+		nodes = append(nodes, r.end)
+	}
+	return nodes
 }
 
 // empty reports whether a region has nothing to draw.
@@ -506,20 +519,12 @@ func (d *stateDiagram) flowchart(r *region, g *glyphs) *flowchart {
 	c := newFlowchart()
 	c.lines = append(c.lines, "flowchart "+d.direction(r))
 	ids := map[*state]string{}
-	node := func(s *state) {
-		if s == nil {
-			return
-		}
+	for _, s := range r.nodes() {
 		key := fmt.Sprintf("n%d", len(ids)+1)
 		ids[s] = key
 		c.nodes[key] = stateNode(s, g)
 		c.lines = append(c.lines, fmt.Sprintf(`%s["%s"]`, key, c.nodes[key].caption))
 	}
-	node(r.start)
-	for _, s := range r.states {
-		node(s)
-	}
-	node(r.end)
 	for _, t := range d.transitions {
 		in, a, z := innermost(t)
 		if in != r {
@@ -559,6 +564,10 @@ var symbols = map[stateKind]string{stateStart: "●", stateEnd: "◉", stateChoi
 // of its description, or its id.
 func nodeLines(s *state, g *glyphs) []string {
 	if sym, ok := g.symbols[s.kind]; ok {
+		if s.kind == stateStart || s.kind == stateEnd {
+			// Named PlantUML start and end states may have extra lines.
+			return append([]string{sym}, s.desc...)
+		}
 		return []string{sym}
 	}
 	if len(s.desc) > 0 {

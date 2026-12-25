@@ -764,3 +764,32 @@ func TestFlowchartLabelsMatchingLinkEnds(t *testing.T) {
 		}
 	}
 }
+
+func TestPlantUMLNotesDistinguishAnonymousStates(t *testing.T) {
+	for _, tt := range []struct{ body, unicode, ascii string }{
+		{"state Failed <<end>>\nRunning --> [*]\nRunning --> Failed", "◉", "(*)"},
+		{"state Failed <<start>>\nstate Active {\n[*] --> Running\n}", "●", "*"},
+	} {
+		src := "@startuml\n" + tt.body + "\nnote right of Failed: timeout\n@enduml"
+		for _, tc := range []struct{ got, symbol string }{
+			{drawn(t, "plantuml", src, 80), tt.unicode},
+			{drawnASCII(t, "plantuml", src, 80), tt.ascii},
+		} {
+			name := tc.symbol + " (Failed)"
+			if strings.Count(tc.got, tc.symbol) != 3 || strings.Count(tc.got, name) != 2 || !strings.Contains(tc.got, "\n\n"+name+": timeout") {
+				t.Errorf("expected a distinct name in the box and note:\n%s", tc.got)
+			}
+		}
+	}
+
+	// A description after the stereotype already distinguishes this box.
+	const desc = "@startuml\nstate Failed <<end>>\nFailed : details\nRunning --> [*]\nRunning --> Failed\nnote right of Failed: timeout\n@enduml"
+	for _, tc := range []struct{ got, symbol string }{
+		{drawn(t, "plantuml", desc, 80), "◉"},
+		{drawnASCII(t, "plantuml", desc, 80), "(*)"},
+	} {
+		if strings.Count(tc.got, "details") != 2 || !strings.HasSuffix(tc.got, "\n\n"+tc.symbol+" details: timeout") {
+			t.Errorf("lost a distinct description:\n%s", tc.got)
+		}
+	}
+}

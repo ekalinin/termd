@@ -78,6 +78,10 @@ termd SHALL render flowchart directions (`TD`, `TB`, `BT`, `LR`, `RL`), subgraph
 - **WHEN** the drawing already shows both directions and their labels on separate paths
 - **THEN** the labels and the spacing of the surrounding arrows stay unchanged
 
+#### Scenario: Opposite edges with overlapping text
+- **WHEN** the label `lock` covers the same letters in `unlocked` on the reverse path
+- **THEN** the notes identify both transitions and their directions, even if the drawing still reads `unlocked`
+
 #### Scenario: Repeated label in a subgraph
 - **WHEN** a subgraph title and an overlapping transition both read `pass`
 - **THEN** the title remains visible and the notes identify the transition labelled `pass` by its endpoints
@@ -528,7 +532,7 @@ termd SHALL draw a state diagram as the following lines, without styles:
 Every diagram SHALL be drawn as the flowchart of its direction with these nodes and edges:
 
 - A node for every state of the diagram, in the order in which the states first appear, with the lines of the description of the state, or its id when it has none. A choice SHALL be a node `◇`, and a fork and a join a node `━━━`. The start of the diagram SHALL be one node `●` before the other nodes, and its end one node `◉` after them.
-- An edge for every transition of which this is the innermost diagram that has both states, as nodes or inside the composite states of its nodes, in the order of the block. The edge SHALL go from the node that is or contains the source of the transition to the node that is or contains its target. When opposite transitions between branches lose a label in the drawing, termd SHALL list the affected pair below the diagram with distinct source and target names. Other labels SHALL appear on their edges.
+- An edge for every transition of which this is the innermost diagram that has both states, as nodes or inside the composite states of its nodes, in the order of the block. The edge SHALL go from the node that is or contains the source of the transition to the node that is or contains its target. When opposite transitions lose a label in the drawing, termd SHALL list the affected pair below the diagram with distinct source and target names. Other labels SHALL appear on their edges.
 
 In the text of a node, every `-` after a `-` SHALL be shown as `‑` (U+2011) and every `>` after a `-` or a `=` as `›` (U+203A), so that the text is not read as a link of the flowchart. `<br>`, `<br/>` and `<br />` SHALL continue the text of a node on the next line, and SHALL be shown as a space in the label of an edge, the line of a section and a note.
 
@@ -596,6 +600,10 @@ termd SHALL show the block as framed source labelled with `plantuml`, `state` an
 #### Scenario: Special states
 - **WHEN** a PlantUML state diagram has the lines `state s <<start>>`, `state c <<choice>>`, `state p <<entryPoint>>`, `state e <<end>>`, `s --> c`, `c --> p` and `p --> e`
 - **THEN** the output is the same as for the mermaid state diagram `state "●" as s`, `state c <<choice>>`, `state p`, `state "◉" as e`, `s --> c`, `c --> p` and `p --> e`
+
+#### Scenario: Named and anonymous end states
+- **WHEN** a PlantUML state diagram has `state Failed <<end>>`, `Running --> [*]`, `Running --> Failed` and `note right of Failed: timeout`
+- **THEN** the anonymous end remains `◉`, the named box reads `◉ (Failed)` and the note reads `◉ (Failed): timeout`
 
 #### Scenario: History
 - **WHEN** a PlantUML state diagram has the lines `state Active {`, `[*] --> Running`, `Running --> [H]`, `}` and `Idle --> Active[H]`

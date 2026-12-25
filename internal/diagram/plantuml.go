@@ -680,9 +680,11 @@ var (
 	plantLinkNoteRE  = regexp.MustCompile(`^note\s+on\s+link\s*(?::(.*))?$`)
 )
 
-// plantKinds maps the stereotypes of the special states of PlantUML to their
-// kinds; <<start>> and <<end>> are plain states with a symbol as their text.
-var plantKinds = map[string]stateKind{"choice": stateChoice, "fork": stateBar, "join": stateBar}
+// plantKinds maps PlantUML stereotypes to their state diagram symbols.
+var plantKinds = map[string]stateKind{
+	"choice": stateChoice, "fork": stateBar, "join": stateBar,
+	"start": stateStart, "end": stateEnd,
+}
 
 // parsePlantState reads a PlantUML state diagram into the model of mermaid
 // state diagrams.
@@ -755,13 +757,10 @@ func (d *stateDiagram) plantDeclare(s string, n int) bool {
 	if desc := m[1] + m[4]; desc != "" {
 		st.desc = append(st.desc, plantLines(desc)...)
 	}
-	switch stereotype := m[6]; stereotype {
-	case "start":
-		st.desc = []string{symbols[stateStart]}
-	case "end":
-		st.desc = []string{symbols[stateEnd]}
-	default:
-		st.kind = plantKinds[stereotype]
+	st.kind = plantKinds[m[6]]
+	if st.kind == stateStart || st.kind == stateEnd {
+		// The symbol replaces the description at declaration time.
+		st.desc = nil
 	}
 	if m[7] != "" {
 		d.open(st, n)

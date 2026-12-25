@@ -444,7 +444,7 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 		return out
 	}
 	if c.suffixes == nil {
-		c.suffixes = distinctSuffixes(c.nodes, g)
+		c.suffixes = distinctSuffixes(slices.Collect(maps.Values(c.nodes)), g)
 	}
 
 	// A longer box can force other labels onto the same cells. Retry
@@ -487,14 +487,14 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 // Reserve all original captions before assigning suffixes. State
 // diagrams share one namespace across regions because a note in one
 // region can name a state in another.
-func distinctSuffixes(nodes map[string]flowNode, g *glyphs) map[string]string {
+func distinctSuffixes(nodes []flowNode, g *glyphs) map[string]string {
 	uses := map[string]int{}
 	for _, n := range nodes {
 		uses[n.text()]++
 	}
 	suffixes := map[string]string{}
-	for _, key := range slices.Sorted(maps.Keys(nodes)) {
-		node := nodes[key]
+	slices.SortFunc(nodes, func(a, b flowNode) int { return strings.Compare(a.id, b.id) })
+	for _, node := range nodes {
 		name := node.text()
 		if uses[name] < 2 || node.id == "" {
 			continue

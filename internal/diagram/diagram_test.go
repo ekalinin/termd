@@ -640,6 +640,22 @@ func TestPanicBecomesFallback(t *testing.T) {
 	}
 }
 
+func TestFailedRedrawKeepsOriginalDiagram(t *testing.T) {
+	const src = "flowchart TD\nX --> A[Task] & B[Task]\nA -->|retry| B\nB -->|abort| A"
+	orig := renderDiagram
+	defer func() { renderDiagram = orig }()
+	renderDiagram = func(input string, cfg *mdiagram.Config) (string, mrender.WidthStatus, error) {
+		if strings.Contains(input, "(A)") {
+			panic("redraw failed")
+		}
+		return orig(input, cfg)
+	}
+	got := drawn(t, "mermaid", src, 80)
+	if strings.Count(got, "Task") != 2 || !strings.Contains(got, "abort") || strings.Contains(got, "(A)") {
+		t.Errorf("want original drawing without references to missing IDs, got\n%s", got)
+	}
+}
+
 func width(res Result) int {
 	w := 0
 	for _, l := range res.Lines {
@@ -1130,4 +1146,65 @@ func TestASCIIMode(t *testing.T) {
 			t.Errorf("%s: non-ASCII characters %q", name, f)
 		}
 	}
+}
+
+func TestRepeatedLabelsReuseDrawing(t *testing.T) {
+	const branch = "flowchart TD\nX --> A & B\nA -->|retry| B\nB -->|abort| A\n"
+	const edges = 20
+	var src strings.Builder
+	src.WriteString(branch)
+	for i := range edges {
+		fmt.Fprintf(&src, "N%d -->|next| N%d\n", i, i+1)
+	}
+	orig := renderDiagram
+	defer func() { renderDiagram = orig }()
+	calls := 0
+	renderDiagram = func(input string, cfg *mdiagram.Config) (string, mrender.WidthStatus, error) {
+		calls++
+		return orig(input, cfg)
+	}
+	for _, tt := range []struct {
+		name, extra string
+		copies      int
+	}{
+		{"plain", "", edges},
+		{"comment", "%% next", edges},
+		{"hidden ID", "nextNode[Other]", edges},
+		{"caption", "Other[next]", edges + 1},
+		{"title", "subgraph next\nY\nend", edges + 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls = 0
+			got := drawn(t, "mermaid", src.String()+tt.extra, 80)
+			chart, notes, _ := strings.Cut(got, "\n\n")
+			if strings.Count(chart, "next") != tt.copies || notes != "A --> B: retry\nB --> A: abort" {
+				t.Errorf("missing transition labels in\n%s", got)
+			}
+			if calls > 2 {
+				t.Errorf("got %d renders, want just the initial drawing and the redraw", calls)
+			}
+		})
+	}
+
+	t.Run("one hidden copy", func(t *testing.T) {
+		calls = 0
+		got := drawn(t, "mermaid", strings.Replace(src.String(), "retry", "next", 1), 80)
+		chart, notes, _ := strings.Cut(got, "\n\n")
+		if strings.Count(chart, "next") != edges || notes != "A --> B: next\nB --> A: abort" {
+			t.Errorf("expected only the hidden pair in notes, got\n%s", got)
+		}
+		if calls > 3 {
+			t.Errorf("got %d renders, expected at most one extra drawing for the ambiguous labels", calls)
+		}
+	})
+	t.Run("repeated drawing character", func(t *testing.T) {
+		calls = 0
+		got := drawnASCII(t, "mermaid", strings.ReplaceAll(src.String(), "next", "+"), 80)
+		if !strings.HasSuffix(got, "\n\nA --> B: retry\nB --> A: abort") {
+			t.Errorf("unrelated labels moved to notes:\n%s", got)
+		}
+		if calls > 3 {
+			t.Errorf("got %d renders, expected one extra drawing for the entire group", calls)
+		}
+	})
 }

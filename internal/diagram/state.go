@@ -3,6 +3,7 @@ package diagram
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -307,53 +308,105 @@ func renderState(src string, width int, g *glyphs) (string, error) {
 // draw draws the diagram for an output width: the title, the top diagram,
 // and a section for every composite state with states inside it.
 func (d *stateDiagram) draw(width int, g *glyphs) (string, error) {
+	// A note in the outer diagram may refer to a state several levels
+	// down. Resolve every region's display names before writing notes.
+	regions := slices.Clone(d.root.regions)
+	nodes := make([]flowNode, 0, len(d.ids))
+	for i := 0; i < len(regions); i++ {
+		for _, s := range regions[i].nodes() {
+			nodes = append(nodes, stateNode(s, g))
+			regions = append(regions, s.regions...)
+		}
+	}
+	suffixes := distinctSuffixes(nodes, g)
+	referenced := map[string]bool{}
+	for _, note := range d.notes {
+		if note.of != nil {
+			referenced[note.of.id] = true
+		} else {
+			referenced[note.link.from.id] = true
+			referenced[note.link.to.id] = true
+		}
+	}
+	drawings := map[*region]string{}
+	aliases := map[string]string{}
+	for _, r := range regions {
+		if r.empty() {
+			continue
+		}
+		chart := d.flowchart(r, g)
+		chart.suffixes = suffixes
+		for key, node := range chart.nodes {
+			if referenced[node.id] && suffixes[node.id] != "" {
+				chart.noteNodes = append(chart.noteNodes, key)
+			}
+		}
+		slices.Sort(chart.noteNodes)
+		fc, selected, err := fitFlowchart(strings.Join(chart.lines, "\n"), width, g)
+		if err != nil {
+			return "", err
+		}
+		chart.lines[0], _, _ = strings.Cut(selected, "\n")
+		drawings[r] = chart.restoreLabels(fc, width, g)
+		maps.Copy(aliases, chart.aliases)
+	}
+
 	var out []string
 	if d.title != "" {
 		out = append(out, d.title, "")
 	}
-	out, err := d.section(out, d.root, width, g)
-	return strings.Join(out, "\n"), err
+	out = d.section(out, d.root, width, g, aliases, drawings)
+	return strings.Join(out, "\n"), nil
 }
 
 // section appends to out the diagrams of the regions of s with their notes,
 // under the text of s unless s is the root, and then the sections of the
 // composite states inside s.
-func (d *stateDiagram) section(out []string, s *state, width int, g *glyphs) ([]string, error) {
+func (d *stateDiagram) section(out []string, s *state, width int, g *glyphs, aliases map[string]string, drawings map[*region]string) []string {
 	if s != d.root {
 		out = append(out, "")
-		out = append(out, wrapHanging(stateText(s, g), width)...)
+		out = append(out, wrapHanging(stateText(s, g, aliases), width)...)
 		out = append(out, "")
 	}
-	var parts [][]string
 	widest := 0
 	for _, r := range s.regions {
-		if r.empty() {
+		widest = max(widest, blockWidth(drawings[r]))
+	}
+	first := true
+	for _, r := range s.regions {
+		fc, ok := drawings[r]
+		if !ok {
 			continue
 		}
-		fc, err := renderFlowchart(d.flowchart(r, g), width, g)
-		if err != nil {
-			return nil, err
-		}
-		widest = max(widest, blockWidth(fc))
-		parts = append(parts, append(strings.Split(fc, "\n"), d.noteLines(r, width, g)...))
-	}
-	for i, p := range parts {
-		if i > 0 {
+		if !first {
 			out = append(out, "", strings.Repeat(g.region, widest), "")
 		}
-		out = append(out, p...)
+		first = false
+		out = append(out, strings.Split(fc, "\n")...)
+		out = append(out, d.noteLines(r, width, g, aliases)...)
 	}
 	for _, r := range s.regions {
 		for _, c := range r.states {
 			if c.hasInside() {
-				var err error
-				if out, err = d.section(out, c, width, g); err != nil {
-					return nil, err
-				}
+				out = d.section(out, c, width, g, aliases, drawings)
 			}
 		}
 	}
-	return out, nil
+	return out
+}
+
+// nodes returns every box in drawing order. Anonymous [*] states
+// have no entry in d.ids but still reserve their displayed symbols.
+func (r *region) nodes() []*state {
+	nodes := make([]*state, 0, len(r.states)+2)
+	if r.start != nil {
+		nodes = append(nodes, r.start)
+	}
+	nodes = append(nodes, r.states...)
+	if r.end != nil {
+		nodes = append(nodes, r.end)
+	}
+	return nodes
 }
 
 // empty reports whether a region has nothing to draw.
@@ -404,7 +457,7 @@ func innermost(t *transition) (*region, *state, *state) {
 }
 
 // noteLines returns the notes of the diagram of r, after a blank line.
-func (d *stateDiagram) noteLines(r *region, width int, g *glyphs) []string {
+func (d *stateDiagram) noteLines(r *region, width int, g *glyphs, aliases map[string]string) []string {
 	var out []string
 	for _, n := range d.notes {
 		var prefix string
@@ -412,12 +465,12 @@ func (d *stateDiagram) noteLines(r *region, width int, g *glyphs) []string {
 			if n.of.parent != r {
 				continue
 			}
-			prefix = stateText(n.of, g)
+			prefix = stateText(n.of, g, aliases)
 		} else {
 			if in, _, _ := innermost(n.link); in != r {
 				continue
 			}
-			prefix = stateText(n.link.from, g) + " --> " + stateText(n.link.to, g)
+			prefix = stateText(n.link.from, g, aliases) + " --> " + stateText(n.link.to, g, aliases)
 		}
 		if len(out) == 0 {
 			out = append(out, "")
@@ -428,7 +481,10 @@ func (d *stateDiagram) noteLines(r *region, width int, g *glyphs) []string {
 }
 
 // stateText returns the text of a state on one line.
-func stateText(s *state, g *glyphs) string {
+func stateText(s *state, g *glyphs, aliases map[string]string) string {
+	if name, ok := aliases[s.id]; ok {
+		return name
+	}
 	return strings.Join(strings.Fields(brRE.ReplaceAllString(strings.Join(nodeLines(s, g), " "), " ")), " ")
 }
 
@@ -451,39 +507,40 @@ func wrapHanging(s string, width int) []string {
 	return append(out, line)
 }
 
+func stateNode(s *state, g *glyphs) flowNode {
+	return flowNode{s.id, breakLinks(strings.Join(nodeLines(s, g), "<br>"), g.ascii)}
+}
+
 // flowchart returns the mermaid flowchart of a region: a node for its start,
 // its states and its end, and an edge for every transition of which this is
 // the innermost region. Nodes get generated ids, so that no state id is read
 // as flowchart syntax.
-func (d *stateDiagram) flowchart(r *region, g *glyphs) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "flowchart %s\n", d.direction(r))
+func (d *stateDiagram) flowchart(r *region, g *glyphs) *flowchart {
+	c := newFlowchart()
+	c.lines = append(c.lines, "flowchart "+d.direction(r))
 	ids := map[*state]string{}
-	node := func(s *state) {
-		if s == nil {
-			return
-		}
-		ids[s] = fmt.Sprintf("n%d", len(ids)+1)
-		fmt.Fprintf(&b, "    %s[\"%s\"]\n", ids[s], breakLinks(strings.Join(nodeLines(s, g), "<br>"), g.ascii))
+	for _, s := range r.nodes() {
+		key := fmt.Sprintf("n%d", len(ids)+1)
+		ids[s] = key
+		c.nodes[key] = stateNode(s, g)
+		c.lines = append(c.lines, fmt.Sprintf(`%s["%s"]`, key, c.nodes[key].caption))
 	}
-	node(r.start)
-	for _, s := range r.states {
-		node(s)
-	}
-	node(r.end)
 	for _, t := range d.transitions {
 		in, a, z := innermost(t)
 		if in != r {
 			continue
 		}
 		from, to := ids[a], ids[z]
-		if label := strings.TrimSpace(brRE.ReplaceAllString(t.label, " ")); label != "" {
-			fmt.Fprintf(&b, "    %s -->|%s| %s\n", from, label, to)
-		} else {
-			fmt.Fprintf(&b, "    %s --> %s\n", from, to)
+		label := strings.TrimSpace(brRE.ReplaceAllString(t.label, " "))
+		prefix := from + " -->"
+		line := prefix + " " + to
+		if label != "" {
+			line = prefix + "|" + label + "| " + to
 		}
+		c.lines = append(c.lines, line)
+		c.link(flowEdge{from, to}, label, len(prefix)+1)
 	}
-	return b.String()
+	return c
 }
 
 // direction returns the direction of the diagram of a region: the direction
@@ -507,6 +564,10 @@ var symbols = map[stateKind]string{stateStart: "●", stateEnd: "◉", stateChoi
 // of its description, or its id.
 func nodeLines(s *state, g *glyphs) []string {
 	if sym, ok := g.symbols[s.kind]; ok {
+		if s.kind == stateStart || s.kind == stateEnd {
+			// Named PlantUML start and end states may have extra lines.
+			return append([]string{sym}, s.desc...)
+		}
 		return []string{sym}
 	}
 	if len(s.desc) > 0 {

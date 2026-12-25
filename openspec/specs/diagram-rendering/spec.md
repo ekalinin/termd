@@ -74,6 +74,42 @@ termd SHALL render flowchart directions (`TD`, `TB`, `BT`, `LR`, `RL`), subgraph
 - **WHEN** a flowchart contains a `subgraph Parse` with two nodes and a decision node with edges labelled `yes` and `no`
 - **THEN** the subgraph is drawn as a labelled frame around its nodes and both edges carry their labels
 
+#### Scenario: Opposite edges between branches
+- **WHEN** a flowchart or state diagram branches from Loading to Done and Error, with a transition labelled `fallback` from Done to Error and one labelled `ignore` from Error to Done
+- **THEN** the diagram shows both arrowheads and lists `Done --> Error: fallback` and `Error --> Done: ignore` below it
+
+#### Scenario: Opposite edges on separate paths
+- **WHEN** the drawing already shows both directions and their labels on separate paths
+- **THEN** the labels and the spacing of the surrounding arrows stay unchanged
+
+#### Scenario: Opposite edges with overlapping text
+- **WHEN** the label `lock` covers the same letters in `unlocked` on the reverse path
+- **THEN** the notes identify both transitions and their directions, even if the drawing still reads `unlocked`
+
+#### Scenario: Repeated label in a subgraph
+- **WHEN** a subgraph title and an overlapping transition both read `pass`
+- **THEN** the title remains visible and the notes identify the transition labelled `pass` by its endpoints
+
+#### Scenario: Matching state descriptions
+- **WHEN** states `Ready` and `Failed` share a description and their opposite transitions need notes
+- **THEN** the boxes, transition notes and state notes distinguish the states by their original IDs and the boxes retain the description's line breaks
+
+#### Scenario: Link notes across state boundaries
+- **WHEN** two transitions from a parent region have notes and target nested states with the same description
+- **THEN** their notes use the distinct names shown inside the nested region, even if no transition labels overlap, and the names are distinct from captions in the parent region
+
+#### Scenario: Grouped targets
+- **WHEN** a link labelled `retry` connects A to both B and C and the label on the path to B overlaps that of the return link
+- **THEN** the notes identify the transitions between A and B and the arrow from A to C keeps its `retry` label
+
+#### Scenario: Grouped branches in a chain
+- **WHEN** A connects to B and C with the label `retry`, B and C continue to D with the label `done`, and only the A/B pair has overlapping labels
+- **THEN** the A/B pair has directed notes, A to C retains `retry`, and both edges to D retain `done`
+
+#### Scenario: Labels containing drawing characters
+- **WHEN** opposite labels include arrow syntax or characters also used for borders or arrowheads
+- **THEN** the notes preserve the labels as text and the drawing retains the actual arrowheads
+
 ### Requirement: ER diagram constructs
 termd SHALL render ER entities and the relationships between them with their cardinality markers and labels.
 
@@ -102,6 +138,22 @@ termd SHALL try to fit a flowchart, and every diagram of a state diagram, within
 #### Scenario: Flowchart compacted to fit
 - **WHEN** a flowchart is slightly wider than the output width with default spacing but fits with compact spacing
 - **THEN** it is rendered with compact spacing within the output width
+
+#### Scenario: Vertical flowchart with a failing compact layout
+- **WHEN** a vertical flowchart renders at normal spacing but the renderer fails while compacting it
+- **THEN** termd displays the drawing at normal spacing
+
+#### Scenario: Preserving labels during a redraw
+- **WHEN** adding IDs to boxes would overwrite a readable label on a different edge
+- **THEN** termd keeps the other label readable, allowing IDs on separate lines and a wider drawing if needed
+
+#### Scenario: Neighbouring arrowheads and chains
+- **WHEN** a redraw would hide one direction of an unlabelled pair or overlap labels in a chain
+- **THEN** termd retries at normal spacing to keep the arrowheads and the chain labels visible
+
+#### Scenario: Redrawing a reoriented flowchart
+- **WHEN** a horizontal flowchart is laid out top-to-bottom and overlapping transition labels require a redraw
+- **THEN** the redraw retains the top-to-bottom direction
 
 #### Scenario: Horizontal flowchart re-laid out
 - **WHEN** a `flowchart LR` does not fit the output width even with compact spacing
@@ -488,7 +540,7 @@ termd SHALL draw a state diagram as the following lines, without styles:
 Every diagram SHALL be drawn as the flowchart of its direction with these nodes and edges:
 
 - A node for every state of the diagram, in the order in which the states first appear, with the lines of the description of the state, or its id when it has none. A choice SHALL be a node `◇`, and a fork and a join a node `━━━`. The start of the diagram SHALL be one node `●` before the other nodes, and its end one node `◉` after them.
-- An edge for every transition of which this is the innermost diagram that has both states, as nodes or inside the composite states of its nodes, in the order of the block. The edge SHALL go from the node that is or contains the source of the transition to the node that is or contains its target, with the label of the transition.
+- An edge for every transition of which this is the innermost diagram that has both states, as nodes or inside the composite states of its nodes, in the order of the block. The edge SHALL go from the node that is or contains the source of the transition to the node that is or contains its target. When opposite transitions lose a label in the drawing, termd SHALL list the affected pair below the diagram with distinct source and target names. Other labels SHALL appear on their edges.
 
 In the text of a node, every `-` after a `-` SHALL be shown as `‑` (U+2011) and every `>` after a `-` or a `=` as `›` (U+203A), so that the text is not read as a link of the flowchart. `<br>`, `<br/>` and `<br />` SHALL continue the text of a node on the next line, and SHALL be shown as a space in the label of an edge, the line of a section and a note.
 
@@ -556,6 +608,10 @@ termd SHALL show the block as framed source labelled with `plantuml`, `state` an
 #### Scenario: Special states
 - **WHEN** a PlantUML state diagram has the lines `state s <<start>>`, `state c <<choice>>`, `state p <<entryPoint>>`, `state e <<end>>`, `s --> c`, `c --> p` and `p --> e`
 - **THEN** the output is the same as for the mermaid state diagram `state "●" as s`, `state c <<choice>>`, `state p`, `state "◉" as e`, `s --> c`, `c --> p` and `p --> e`
+
+#### Scenario: Named and anonymous end states
+- **WHEN** a PlantUML state diagram has `state Failed <<end>>`, `Running --> [*]`, `Running --> Failed` and `note right of Failed: timeout`
+- **THEN** the anonymous end remains `◉`, the named box reads `◉ (Failed)` and the note reads `◉ (Failed): timeout`
 
 #### Scenario: History
 - **WHEN** a PlantUML state diagram has the lines `state Active {`, `[*] --> Running`, `Running --> [H]`, `}` and `Idle --> Active[H]`

@@ -50,8 +50,8 @@ type flowLabel struct {
 
 // Replace only the bytes inside the pipes. mermaid-ascii reserves
 // space by byte length, so offsets of other labels in a chain stay valid.
-func (l flowLabel) hide(line string) string {
-	return line[:l.start] + strings.Repeat(" ", len(l.text)) + line[l.start+len(l.text):]
+func (l flowLabel) replace(line, replacement string) string {
+	return line[:l.start] + replacement + line[l.start+len(l.text):]
 }
 
 type flowchart struct {
@@ -291,7 +291,8 @@ func (c *flowchart) missingLabels(out string, width int, g *glyphs, moved map[fl
 		glyphs = " +-=:I|<>^v"
 	}
 	var ambiguous []flowLabel
-	for label, group := range groups {
+	for _, label := range slices.Sorted(maps.Keys(groups)) {
+		group := groups[label]
 		got := countLabel(out, label, g.ascii)
 		switch {
 		case got == 0:
@@ -320,8 +321,7 @@ func (c *flowchart) checkAmbiguous(labels []flowLabel, out string, width int, g 
 			if strings.Contains(out, tag) {
 				continue
 			}
-			line := lines[l.line]
-			lines[l.line] = line[:l.start] + tag + line[l.start+len(l.text):]
+			lines[l.line] = l.replace(lines[l.line], tag)
 			batch[tag] = l.edge
 			labels = labels[1:]
 			if len(labels) == 0 {
@@ -502,7 +502,7 @@ func (c *flowchart) moveLabels(move map[flowEdge]bool, width int, splitID bool) 
 	var notes []string
 	for _, l := range c.labels {
 		if move[l.edge] {
-			c.lines[l.line] = l.hide(c.lines[l.line])
+			c.lines[l.line] = l.replace(c.lines[l.line], strings.Repeat(" ", len(l.text)))
 			note := name(l.edge.from) + " --> " + name(l.edge.to) + ": " + l.text
 			notes = append(notes, wrapHanging(note, width)...)
 		}

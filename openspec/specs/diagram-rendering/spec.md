@@ -88,11 +88,19 @@ termd SHALL render flowchart directions (`TD`, `TB`, `BT`, `LR`, `RL`), subgraph
 
 #### Scenario: Link notes across state boundaries
 - **WHEN** two transitions from a parent region have notes and target nested states with the same description
-- **THEN** their notes use the distinct names shown inside the nested region
+- **THEN** their notes use the distinct names shown inside the nested region, even if no transition labels overlap, and the names are distinct from captions in the parent region
 
 #### Scenario: Grouped targets
 - **WHEN** a link labelled `retry` connects A to both B and C and the label on the path to B overlaps that of the return link
 - **THEN** the notes identify the transitions between A and B and the arrow from A to C keeps its `retry` label
+
+#### Scenario: Grouped branches in a chain
+- **WHEN** A connects to B and C with the label `retry`, B and C continue to D with the label `done`, and only the A/B pair has overlapping labels
+- **THEN** the A/B pair has directed notes, A to C retains `retry`, and both edges to D retain `done`
+
+#### Scenario: Labels containing drawing characters
+- **WHEN** opposite labels include arrow syntax or characters also used for borders or arrowheads
+- **THEN** the notes preserve the labels as text and the drawing retains the actual arrowheads
 
 ### Requirement: ER diagram constructs
 termd SHALL render ER entities and the relationships between them with their cardinality markers and labels.
@@ -130,6 +138,10 @@ termd SHALL try to fit a flowchart, and every diagram of a state diagram, within
 #### Scenario: Neighbouring arrowheads and chains
 - **WHEN** a redraw would hide one direction of an unlabelled pair or overlap labels in a chain
 - **THEN** termd retries at normal spacing to keep the arrowheads and the chain labels visible
+
+#### Scenario: Redrawing a reoriented flowchart
+- **WHEN** a horizontal flowchart is laid out top-to-bottom and overlapping transition labels require a redraw
+- **THEN** the redraw retains the top-to-bottom direction
 
 #### Scenario: Horizontal flowchart re-laid out
 - **WHEN** a `flowchart LR` does not fit the output width even with compact spacing

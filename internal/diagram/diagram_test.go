@@ -1195,4 +1195,14 @@ func TestRepeatedLabelsReuseDrawing(t *testing.T) {
 			t.Errorf("got %d renders, expected at most one extra drawing for the ambiguous labels", calls)
 		}
 	})
+	t.Run("repeated drawing character", func(t *testing.T) {
+		calls = 0
+		got := drawnASCII(t, "mermaid", strings.ReplaceAll(src.String(), "next", "+"), 80)
+		if !strings.HasSuffix(got, "\n\nA --> B: retry\nB --> A: abort") {
+			t.Errorf("unrelated labels moved to notes:\n%s", got)
+		}
+		if calls > 3 {
+			t.Errorf("got %d renders, expected one extra drawing for the entire group", calls)
+		}
+	})
 }

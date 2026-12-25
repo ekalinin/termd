@@ -1148,7 +1148,7 @@ func TestASCIIMode(t *testing.T) {
 
 func TestRepeatedLabelsReuseDrawing(t *testing.T) {
 	const branch = "flowchart TD\nX --> A & B\nA -->|retry| B\nB -->|abort| A\n"
-	const edges = 12
+	const edges = 20
 	var src strings.Builder
 	src.WriteString(branch)
 	for i := range edges {
@@ -1161,11 +1161,38 @@ func TestRepeatedLabelsReuseDrawing(t *testing.T) {
 		calls++
 		return orig(input, cfg)
 	}
-	got := drawn(t, "mermaid", src.String(), 80)
-	if strings.Count(got, "next") != edges || !strings.HasSuffix(got, "A --> B: retry\nB --> A: abort") {
-		t.Errorf("missing transition labels in\n%s", got)
+	for _, tt := range []struct {
+		name, extra string
+		copies      int
+	}{
+		{"plain", "", edges},
+		{"comment", "%% next", edges},
+		{"hidden ID", "nextNode[Other]", edges},
+		{"caption", "Other[next]", edges + 1},
+		{"title", "subgraph next\nY\nend", edges + 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls = 0
+			got := drawn(t, "mermaid", src.String()+tt.extra, 80)
+			chart, notes, _ := strings.Cut(got, "\n\n")
+			if strings.Count(chart, "next") != tt.copies || notes != "A --> B: retry\nB --> A: abort" {
+				t.Errorf("missing transition labels in\n%s", got)
+			}
+			if calls > 2 {
+				t.Errorf("got %d renders, want just the initial drawing and the redraw", calls)
+			}
+		})
 	}
-	if calls > 2 {
-		t.Errorf("got %d renders, want just the initial drawing and the redraw", calls)
-	}
+
+	t.Run("one hidden copy", func(t *testing.T) {
+		calls = 0
+		got := drawn(t, "mermaid", strings.Replace(src.String(), "retry", "next", 1), 80)
+		chart, notes, _ := strings.Cut(got, "\n\n")
+		if strings.Count(chart, "next") != edges || notes != "A --> B: next\nB --> A: abort" {
+			t.Errorf("expected only the hidden pair in notes, got\n%s", got)
+		}
+		if calls > 3 {
+			t.Errorf("got %d renders, expected at most one extra drawing for the ambiguous labels", calls)
+		}
+	})
 }

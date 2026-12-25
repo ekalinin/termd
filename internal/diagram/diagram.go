@@ -214,10 +214,23 @@ func result(out string, width int) Result {
 	return res
 }
 
-// fitFlowchart fits a flowchart into width: first with compacted spacing,
-// then, for a horizontal flowchart, laid out top-to-bottom. The narrower
-// result wins when neither fits.
-func fitFlowchart(src string, width int, g *glyphs) (string, error) {
+// fitFlowchart returns the drawing and the source in the chosen
+// orientation. Later passes must use that orientation even if a longer
+// caption changes which version would be narrower.
+func fitFlowchart(src string, width int, g *glyphs) (string, string, error) {
+	out, err := drawFlowchart(src, width, g)
+	if err != nil || width <= 0 || blockWidth(out) <= width {
+		return out, src, err
+	}
+	if vertical, ok := toTopDown(src); ok {
+		if other, err := drawFlowchart(vertical, width, g); err == nil && blockWidth(other) < blockWidth(out) {
+			return other, vertical, nil
+		}
+	}
+	return out, src, nil
+}
+
+func drawFlowchart(src string, width int, g *glyphs) (string, error) {
 	cfg := g.config()
 	cfg.MaxWidth = width
 	out, err := safeRender(src, cfg)
@@ -225,20 +238,10 @@ func fitFlowchart(src string, width int, g *glyphs) (string, error) {
 	// spacing before considering a direction change. Preserve parse errors.
 	if width > 0 && errors.Is(err, errRendererPanic) {
 		if full, fullErr := safeRender(src, g.config()); fullErr == nil {
-			out, err = full, nil
+			return full, nil
 		}
 	}
-	if err != nil || width <= 0 || blockWidth(out) <= width {
-		return out, err
-	}
-	vertical, ok := toTopDown(src)
-	if !ok {
-		return out, nil
-	}
-	if out2, err2 := safeRender(vertical, cfg); err2 == nil && blockWidth(out2) < blockWidth(out) {
-		return out2, nil
-	}
-	return out, nil
+	return out, err
 }
 
 // toTopDown rewrites an LR or RL flowchart header to TD.

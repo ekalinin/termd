@@ -322,10 +322,11 @@ func (d *stateDiagram) draw(width int, g *glyphs) (string, error) {
 			regions = append(regions, s.regions...)
 		}
 		chart := d.flowchart(r, g)
-		fc, err := fitFlowchart(strings.Join(chart.lines, "\n"), width, g)
+		fc, selected, err := fitFlowchart(strings.Join(chart.lines, "\n"), width, g)
 		if err != nil {
 			return "", err
 		}
+		chart.lines[0], _, _ = strings.Cut(selected, "\n")
 		drawings[r] = chart.restoreLabels(fc, width, g)
 		maps.Copy(aliases, chart.aliases)
 	}

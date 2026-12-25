@@ -322,6 +322,40 @@ A-->|ok|B
 B-->|error|A`,
 			[]string{"Done", "Error"}, "Done --> Error: ok\nError --> Done: error",
 		},
+		{
+			"grouped sources and targets",
+			`flowchart TD
+X & Y --> A & B
+A -->|retry| B
+B -->|abort| A`,
+			[]string{"X", "Y"}, "A --> B: retry\nB --> A: abort",
+		},
+		{
+			"classes with semicolons",
+			`flowchart TD
+X --> A & B
+A -->|retry| B
+B -->|abort| A
+A[Done]:::ok;
+B[Failed]:::bad;`,
+			[]string{"Done", "Failed"}, "Done --> Failed: retry\nFailed --> Done: abort",
+		},
+		{
+			"arrow inside label",
+			`flowchart TD
+X --> A & B
+A -->|x --> y| B
+B -->|abort| A`,
+			[]string{"A", "B"}, "A --> B: x --> y\nB --> A: abort",
+		},
+		{
+			"arrowhead in label",
+			`flowchart TD
+X --> A & B
+A -->|retry| B
+B -->|▼| A`,
+			[]string{"A", "B"}, "A --> B: retry\nB --> A: ▼",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -579,5 +613,67 @@ func TestASCIIArrowGlyphInLabel(t *testing.T) {
 	got := drawnASCII(t, "mermaid", src, 80)
 	if !strings.HasSuffix(got, "A --> B: abort\nB --> A: ^") || strings.Contains(got, "ab^rt") {
 		t.Errorf("label mistaken for an arrowhead in\n%s", got)
+	}
+}
+
+func TestRedrawKeepsChosenDirection(t *testing.T) {
+	const src = `flowchart LR
+X --> A[Task] & B[Task]
+A -->|retry| B
+B -->|abort| A
+A -->|quit| C`
+	for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+		got := render(t, "mermaid", src, 26)
+		chart, notes, _ := strings.Cut(got, "\n\n")
+		if !strings.Contains(chart, "(A)") || !strings.Contains(chart, "(B)") || !strings.Contains(chart, "quit") ||
+			strings.Join(strings.Fields(notes), " ") != "Task (A) --> Task (B): retry Task (B) --> Task (A): abort" {
+			t.Errorf("lost labels after reflow to TD:\n%s", got)
+		}
+	}
+}
+
+func TestGroupedLinkInChain(t *testing.T) {
+	const src = `flowchart TD
+X --> A & B
+A -->|retry| B & C -->|done| D
+B -->|abort| A`
+	for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+		got := render(t, "mermaid", src, 80)
+		chart, notes, _ := strings.Cut(got, "\n\n")
+		if strings.Count(chart, "retry") != 1 || strings.Count(chart, "done") != 2 || notes != "A --> B: retry\nB --> A: abort" {
+			t.Errorf("want retry on A/C and done on B/D and C/D:\n%s", got)
+		}
+	}
+}
+
+func TestMultilineFlowchartCaptions(t *testing.T) {
+	const pair = "A -->|retry| B\nB -->|abort| A"
+	const a, b = "A[\"First\nTask\"]", "B[\"First\nTask\"]"
+	for _, body := range []string{
+		"X --> A & B\n" + pair + "\n" + a + "\n" + b,
+		"X --> " + a + " & " + b + "\n" + pair,
+	} {
+		for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+			got := render(t, "mermaid", "flowchart TD\n"+body, 80)
+			chart, notes, _ := strings.Cut(got, "\n\n")
+			if strings.Count(chart, "First") != 2 || strings.Contains(chart, "First Task") ||
+				!strings.Contains(chart, "Task (A)") || !strings.Contains(chart, "Task (B)") ||
+				notes != "First Task (A) --> First Task (B): retry\nFirst Task (B) --> First Task (A): abort" {
+				t.Errorf("ambiguous multiline captions:\n%s", got)
+			}
+		}
+	}
+}
+
+func TestASCIIFlowchartLabelCollisions(t *testing.T) {
+	const branch = "flowchart TD\nX --> A & B\n"
+	for _, tt := range []struct{ edges, notes string }{
+		{"A -->|+| B\nB -->|-| A", "A --> B: +\nB --> A: -"},
+		{"A[on-error]\nA -->|on error| B\nB -->|abort| A", "on-error --> B: on error\nB --> on-error: abort"},
+	} {
+		got := drawnASCII(t, "mermaid", branch+tt.edges, 80)
+		if !strings.HasSuffix(got, "\n\n"+tt.notes) {
+			t.Errorf("expected both notes despite matching strokes or captions:\n%s", got)
+		}
 	}
 }

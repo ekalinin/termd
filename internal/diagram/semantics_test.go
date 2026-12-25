@@ -677,3 +677,21 @@ func TestASCIIFlowchartLabelCollisions(t *testing.T) {
 		}
 	}
 }
+
+func TestPlantUMLNamesAcrossRegions(t *testing.T) {
+	const inner = "@startuml\nstate Active {\nX --> A\nX --> B\nA : Task\nB : Task\n"
+	const first = "Idle --> A\nnote on link: first\n"
+	const last = "\nnote on link: second\n@enduml"
+	for _, tt := range []struct{ src, first, second string }{
+		{inner + "A --> B : retry\nB --> A : abort\n}\nOther : Task (A)\n" + first + "Idle --> Other" + last, "Task (A) #2", "Task (A)"},
+		{inner + "}\n" + first + "Idle --> B" + last, "Task (A)", "Task (B)"},
+	} {
+		for _, render := range []func(*testing.T, string, string, int) string{drawn, drawnASCII} {
+			got := render(t, "plantuml", tt.src, 80)
+			notes := "Idle --> " + tt.first + ": first\nIdle --> " + tt.second + ": second"
+			if !strings.Contains(got, notes) || !strings.Contains(got, tt.first+" ") || !strings.Contains(got, tt.second+" ") {
+				t.Errorf("expected distinct names in both boxes and notes:\n%s", got)
+			}
+		}
+	}
+}

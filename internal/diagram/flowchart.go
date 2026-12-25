@@ -2,6 +2,7 @@ package diagram
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -54,12 +55,14 @@ func (l flowLabel) hide(line string) string {
 }
 
 type flowchart struct {
-	lines    []string
-	titles   []string
-	nodes    map[string]flowNode
-	aliases  map[string]string
-	labels   []flowLabel
-	incoming map[string]map[string]bool
+	lines     []string
+	titles    []string
+	nodes     map[string]flowNode
+	suffixes  map[string]string
+	noteNodes []string
+	aliases   map[string]string
+	labels    []flowLabel
+	incoming  map[string]map[string]bool
 }
 
 func newFlowchart() *flowchart {
@@ -398,15 +401,18 @@ func (c *flowchart) keepsArrowheads(before, after string, width int, g *glyphs) 
 // restoreLabels only considers opposite transitions between branches
 // on the first drawing. A redraw must keep all other edges readable.
 func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
-	if len(c.labels) == 0 {
+	if len(c.labels) == 0 && len(c.noteNodes) == 0 {
 		return out
 	}
 	move := map[flowEdge]bool{}
 	for e := range c.missingLabels(out, width, g, nil) {
 		move[e], move[e.reverse()] = true, true
 	}
-	if len(move) == 0 {
+	if len(move) == 0 && len(c.noteNodes) == 0 {
 		return out
+	}
+	if c.suffixes == nil {
+		c.suffixes = distinctSuffixes(c.nodes, g)
 	}
 
 	// A longer box can force other labels onto the same cells. Retry
@@ -416,7 +422,7 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 	layoutWidth := width
 	for {
 		c.lines = c.lines[:lineCount]
-		notes := c.moveLabels(move, width, layoutWidth == 0, g)
+		notes := c.moveLabels(move, width, layoutWidth == 0)
 		src := strings.Join(c.lines, "\n")
 		next, err := drawFlowchart(src, layoutWidth, g)
 		if err != nil || !c.keepsArrowheads(out, next, layoutWidth, g) {
@@ -431,6 +437,9 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 		}
 		lost := c.missingLabels(next, layoutWidth, g, move)
 		if len(lost) == 0 {
+			if len(notes) == 0 {
+				return next
+			}
 			return next + "\n\n" + strings.Join(notes, "\n")
 		}
 		if layoutWidth > 0 {
@@ -443,11 +452,33 @@ func (c *flowchart) restoreLabels(out string, width int, g *glyphs) string {
 	}
 }
 
-func (c *flowchart) moveLabels(move map[flowEdge]bool, width int, splitID bool, g *glyphs) []string {
+// Reserve all original captions before assigning suffixes. State
+// diagrams share one namespace across regions because a note in one
+// region can name a state in another.
+func distinctSuffixes(nodes map[string]flowNode, g *glyphs) map[string]string {
 	uses := map[string]int{}
-	for _, node := range c.nodes {
-		uses[node.text()]++
+	for _, n := range nodes {
+		uses[n.text()]++
 	}
+	suffixes := map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(nodes)) {
+		node := nodes[key]
+		name := node.text()
+		if uses[name] < 2 || node.id == "" {
+			continue
+		}
+		base := "(" + breakLinks(node.id, g.ascii) + ")"
+		suffix := base
+		for i := 2; uses[name+" "+suffix] > 0; i++ {
+			suffix = fmt.Sprintf("%s #%d", base, i)
+		}
+		uses[name+" "+suffix]++
+		suffixes[node.id] = suffix
+	}
+	return suffixes
+}
+
+func (c *flowchart) moveLabels(move map[flowEdge]bool, width int, splitID bool) []string {
 	sep := " "
 	if splitID {
 		sep = "<br>"
@@ -458,19 +489,15 @@ func (c *flowchart) moveLabels(move map[flowEdge]bool, width int, splitID bool, 
 		if name, ok := c.aliases[node.id]; ok {
 			return name
 		}
-		if uses[node.text()] > 1 && node.id != "" {
-			// The ID is caption text too. It may contain arrow syntax,
-			// or the new name may already belong to another node.
-			base := node.caption + sep + "(" + breakLinks(node.id, g.ascii) + ")"
-			node.caption = base
-			for i := 2; uses[node.text()] > 0; i++ {
-				node.caption = fmt.Sprintf("%s #%d", base, i)
-			}
-			uses[node.text()]++
+		if suffix := c.suffixes[node.id]; suffix != "" {
+			node.caption += sep + suffix
 			c.lines = append(c.lines, fmt.Sprintf(`%s["%s"]`, key, node.caption))
 			c.aliases[node.id] = node.text()
 		}
 		return node.text()
+	}
+	for _, key := range c.noteNodes {
+		name(key)
 	}
 	var notes []string
 	for _, l := range c.labels {

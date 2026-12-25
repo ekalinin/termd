@@ -310,6 +310,20 @@ func renderState(src string, width int, g *glyphs) (string, error) {
 func (d *stateDiagram) draw(width int, g *glyphs) (string, error) {
 	// A note in the outer diagram may refer to a state several levels
 	// down. Resolve every region's display names before writing notes.
+	nodes := make(map[string]flowNode, len(d.ids))
+	for id, s := range d.ids {
+		nodes[id] = stateNode(s, g)
+	}
+	suffixes := distinctSuffixes(nodes, g)
+	referenced := map[string]bool{}
+	for _, note := range d.notes {
+		if note.of != nil {
+			referenced[note.of.id] = true
+		} else {
+			referenced[note.link.from.id] = true
+			referenced[note.link.to.id] = true
+		}
+	}
 	drawings := map[*region]string{}
 	aliases := map[string]string{}
 	regions := slices.Clone(d.root.regions)
@@ -322,6 +336,13 @@ func (d *stateDiagram) draw(width int, g *glyphs) (string, error) {
 			regions = append(regions, s.regions...)
 		}
 		chart := d.flowchart(r, g)
+		chart.suffixes = suffixes
+		for key, node := range chart.nodes {
+			if referenced[node.id] && suffixes[node.id] != "" {
+				chart.noteNodes = append(chart.noteNodes, key)
+			}
+		}
+		slices.Sort(chart.noteNodes)
 		fc, selected, err := fitFlowchart(strings.Join(chart.lines, "\n"), width, g)
 		if err != nil {
 			return "", err
@@ -473,6 +494,10 @@ func wrapHanging(s string, width int) []string {
 	return append(out, line)
 }
 
+func stateNode(s *state, g *glyphs) flowNode {
+	return flowNode{s.id, breakLinks(strings.Join(nodeLines(s, g), "<br>"), g.ascii)}
+}
+
 // flowchart returns the mermaid flowchart of a region: a node for its start,
 // its states and its end, and an edge for every transition of which this is
 // the innermost region. Nodes get generated ids, so that no state id is read
@@ -487,9 +512,8 @@ func (d *stateDiagram) flowchart(r *region, g *glyphs) *flowchart {
 		}
 		key := fmt.Sprintf("n%d", len(ids)+1)
 		ids[s] = key
-		caption := breakLinks(strings.Join(nodeLines(s, g), "<br>"), g.ascii)
-		c.nodes[key] = flowNode{s.id, caption}
-		c.lines = append(c.lines, fmt.Sprintf(`%s["%s"]`, key, caption))
+		c.nodes[key] = stateNode(s, g)
+		c.lines = append(c.lines, fmt.Sprintf(`%s["%s"]`, key, c.nodes[key].caption))
 	}
 	node(r.start)
 	for _, s := range r.states {

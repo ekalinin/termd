@@ -80,7 +80,7 @@ termd --version             # print the version
 | `--ascii` | | off | draw tables, lines, markers and diagrams with ASCII characters only, see [ASCII mode](#ascii-mode) |
 | `--version` | | | print the version and exit |
 
-Exit status: `0` when the document was rendered (even if some diagrams were shown as source), `1` when the file cannot be read, `2` on a usage error.
+termd exits with status `0` on success (even if some diagrams were shown as source), `1` when it cannot read the input or write the document or version to stdout, and `2` on a usage error.
 
 ## Examples
 

@@ -215,14 +215,14 @@ With a theme name, termd SHALL use that theme without querying the terminal. Wit
 - **THEN** the description of `--theme` lists `auto` and every theme name
 
 ### Requirement: Diagram fallbacks do not fail the run
-termd SHALL exit with status 0 when the document was rendered, even if some diagrams were shown as source because they are unsupported or invalid.
+termd SHALL exit with status 0 when the document was rendered and displayed successfully, even if some diagrams were shown as source because they are unsupported or invalid.
 
 #### Scenario: Document with an unsupported diagram
 - **WHEN** termd renders a document containing a `classDiagram` block
 - **THEN** the diagram is shown as framed source and termd exits with status 0
 
 ### Requirement: Version flag
-termd SHALL accept `--version`. With it, termd SHALL print `termd <version>` followed by a newline to stdout and exit with status 0 without reading a document. `<version>` SHALL be the version Go records for the main module when the binary is built:
+termd SHALL accept `--version`. With it, termd SHALL print `termd <version>` followed by a newline to stdout without reading a document and exit with status 0 if the write succeeds. `<version>` SHALL be the version Go records for the main module when the binary is built:
 - the tag for a binary from a release archive and for `go install github.com/ekalinin/termd/cmd/termd@<tag>`;
 - a pseudo-version for a build from a git checkout whose commit has no tag, with a `+dirty` suffix when the working tree has uncommitted changes;
 - `(devel)` when Go records no version.
@@ -242,6 +242,13 @@ termd SHALL accept `--version`. With it, termd SHALL print `termd <version>` fol
 #### Scenario: Version with a file argument
 - **WHEN** the user runs `termd --version README.md`
 - **THEN** termd prints the version, does not read or render `README.md`, and exits with status 0
+
+### Requirement: Standard output errors
+If writing the rendered document or the version to stdout fails, termd SHALL report the write error on stderr and exit with status 1.
+
+#### Scenario: Output descriptor opened for reading
+- **WHEN** the user pipes a document to `termd 1</dev/null` or runs `termd --version 1</dev/null`
+- **THEN** termd reports the write error on stderr and exits with status 1
 
 ### Requirement: Code files
 When the input is a file whose name the highlighter recognizes, by its extension or by its whole name, as a language other than markdown or plain text (for example `main.go`, `config.yaml`, `Makefile`, `Dockerfile`), termd SHALL NOT parse the file as markdown. termd SHALL render the whole file as one code block: every line verbatim with its whitespace, never wrapped, and output in full when it is wider than the output width. The file SHALL NOT be rendered as a diagram. When styling is enabled, termd SHALL color the tokens in the language of the file name without changing the text, whitespace or line breaks, and SHALL select the theme as for a code block in a recognized language. When styling is disabled, the output SHALL be the text of the file. Control characters and line endings SHALL be handled as in the text of a markdown document, in both modes. When the file does not end with a line break, termd SHALL output a line break after its last line. An empty file SHALL produce no output. Read errors and exit statuses SHALL be the same as for a markdown file.

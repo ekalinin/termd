@@ -123,9 +123,15 @@ func run(args []string, e env) int {
 		}
 		return 2
 	}
-	if *showVersion {
-		fmt.Fprintf(e.stdout, "termd %s\n", e.version)
+	writeOutput := func(text string) int {
+		if _, err := io.WriteString(e.stdout, text); err != nil {
+			fmt.Fprintf(e.stderr, "termd: %v\n", err)
+			return 1
+		}
 		return 0
+	}
+	if *showVersion {
+		return writeOutput("termd " + e.version + "\n")
 	}
 	usageError := func(format string, a ...any) int {
 		fmt.Fprintf(e.stderr, "termd: "+format+"\n", a...)
@@ -217,8 +223,7 @@ func run(args []string, e env) int {
 			return 0
 		}
 	}
-	io.WriteString(e.stdout, out)
-	return 0
+	return writeOutput(out)
 }
 
 // readmeNames are the names of a directory's README, compared

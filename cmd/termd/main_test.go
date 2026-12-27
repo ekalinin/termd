@@ -507,6 +507,33 @@ func TestHTMLMode(t *testing.T) {
 	})
 }
 
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestStdoutWriteError(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"document", nil},
+		{"version", []string{"--version"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fake{stdin: "hello\n"}
+			e := f.env()
+			err := errors.New("output unavailable")
+			e.stdout = failingWriter{err}
+			if code := run(tt.args, e); code != 1 {
+				t.Errorf("exit %d, want 1", code)
+			}
+			if got := f.stderr.String(); !strings.Contains(got, err.Error()) {
+				t.Errorf("stderr %q does not contain %q", got, err)
+			}
+		})
+	}
+}
+
 func TestPipeOutput(t *testing.T) {
 	f := &fake{stdin: "**bold** [link](https://example.com)\n\n" + longParagraph + "\n```go\nfunc main() {}\n```\n"}
 	if code := f.run(); code != 0 {
